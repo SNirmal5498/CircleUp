@@ -1,0 +1,38 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.yaml
+
+# Java
+*.class
+*.jar
+*.war
+target/
+build/
+.gradle/
+
+# Node.js and React
+node_modules/
+dist/
+build/
+.vite/
+npm-debug.log*
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Test and coverage
+coverage/
