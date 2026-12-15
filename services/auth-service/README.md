@@ -1,6 +1,6 @@
 # CircleUp Auth Service (`auth-service`)
 
-Foundational authentication and JWT security service for CircleUp (`server.port=8081`), using Java 21, Spring Boot `4.2.0`, Spring Security, Spring Data JPA, PostgreSQL (`circleup_auth`), and Flyway.
+Foundational authentication and JWT security service for CircleUp (`server.port=8081`), using Java 21, Spring Boot `4.2.0`, Spring Security, Spring Data JPA, PostgreSQL (shared Render database, `auth` schema), and Flyway.
 
 ---
 
@@ -10,7 +10,7 @@ Configured in [application.properties](src/main/resources/application.properties
 
 | Property | Default | Description |
 | :--- | :--- | :--- |
-| `circleup.jwt.secret` | *(none — required)* | HMAC-SHA256 signing secret loaded from `${JWT_SECRET}`. Must be at least **32 bytes (256 bits)**. |
+| `circleup.jwt.secret` | *(none — required)* | HMAC-SHA256 signing secret loaded from `${CIRCLEUP_JWT_SECRET}` (or `${JWT_SECRET}`). Must be at least **32 bytes (256 bits)**. |
 | `circleup.jwt.issuer` | `circleup-auth-service` | Expected `iss` claim populated from `${JWT_ISSUER:circleup-auth-service}`. |
 | `circleup.jwt.access-token-expiration` | `15m` | Access token lifetime populated from `${JWT_ACCESS_TOKEN_EXPIRATION:15m}`. |
 
@@ -24,10 +24,11 @@ For local non-test runs (`mvn spring-boot:run`), values may be exported in the s
 
 | Variable | Required | Example / Notes |
 | :--- | :--- | :--- |
-| `JWT_SECRET` | **Yes** | Cryptographically random secret (`>= 32` characters / 256 bits). Never commit real secrets. |
-| `AUTH_DB_URL` | Optional | Defaults to `jdbc:postgresql://localhost:5432/circleup_auth`. |
-| `AUTH_DB_USERNAME` | **Yes** | PostgreSQL username for `circleup_auth`. |
-| `AUTH_DB_PASSWORD` | **Yes** | PostgreSQL password for `circleup_auth`. |
+| `CIRCLEUP_JWT_SECRET` | **Yes** | Cryptographically random secret (`>= 32` characters / 256 bits). Never commit real secrets. |
+| `AUTH_DB_URL` | Optional* | Full JDBC URL (`jdbc:postgresql://<host>:5432/<db>?currentSchema=auth&sslmode=require`). If omitted, constructed from `DB_HOST`, `DB_PORT`, and `DB_NAME`. |
+| `DB_HOST` / `DB_PORT` / `DB_NAME` | If `AUTH_DB_URL` omitted | Shared PostgreSQL host, port (default `5432`), and database name. |
+| `AUTH_DB_USERNAME` | **Yes** | PostgreSQL username (`circleup_agent1` for Auth Service). |
+| `AUTH_DB_PASSWORD` | **Yes** | PostgreSQL password for `AUTH_DB_USERNAME`. |
 | `JWT_ISSUER` | Optional | Defaults to `circleup-auth-service`. |
 | `JWT_ACCESS_TOKEN_EXPIRATION` | Optional | ISO-8601 / Spring duration (defaults to `15m`). |
 

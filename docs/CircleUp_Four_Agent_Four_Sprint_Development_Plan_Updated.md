@@ -910,36 +910,38 @@ files, or shared styles in parallel.
 
 ## 11. Database and migration ownership
 
-Use PostgreSQL. Each microservice owns its data and schema boundary.
+Use **one PostgreSQL database** named `circleup`, with **11 separate
+schemas**. Each microservice owns and manages only its assigned schema.
 
-For a manageable student setup, start with one PostgreSQL
-server/container and separate logical databases (or separately owned
-schemas where the team explicitly chooses that model). Each service must
-access only its own database/schema.
+All services connect to the same PostgreSQL database, but each service
+uses its own schema. A shared PostgreSQL server/container is used for
+local development.
 
-Suggested database names:
+| Microservice | Schema |
+|---|---|
+| Auth Service | `auth` |
+| User Service | `user_service` |
+| Group Service | `group_service` |
+| Expense Service | `expense_service` |
+| Event Service | `event_service` |
+| Rule Service | `rule_service` |
+| Media Service | `media_service` |
+| Location Service | `location_service` |
+| Notification Service | `notification_service` |
+| Report Service | `report_service` |
+| Call Service | `call_service` |
 
-  Service        Database
-  -------------- --------------------------
-  Auth           `circleup_auth`
-  User           `circleup_users`
-  Group          `circleup_groups`
-  Expense        `circleup_expenses`
-  Event          `circleup_events`
-  Rule           `circleup_rules`
-  Media          `circleup_media`
-  Location       `circleup_locations`
-  Notification   `circleup_notifications`
-  Report         `circleup_reports`
-  Call           `circleup_calls`
-
-**Migration rules:**
+**Migration and ownership rules:**
 
 -   The service owner creates and maintains that service's Flyway or
-    Liquibase migrations.
--   Never edit another service's migrations.
+    Liquibase migrations within its assigned schema.
+-   Never edit another service's migrations or schema.
+-   Do not create separate PostgreSQL databases for individual
+    microservices.
+-   Do not directly access another microservice's tables, even though
+    all schemas are inside the same database.
 -   Do not use cross-service foreign keys.
--   Store external service IDs as identifiers, not as cross-database
+-   Store external service IDs as identifiers, not as cross-schema
     foreign keys.
 -   Do not share JPA entities between services.
 -   Use API calls or domain events to obtain data owned by another
@@ -949,7 +951,8 @@ Suggested database names:
 -   Define and test rounding behavior for expense splits.
 -   Do not store passwords in plaintext.
 -   Store image binaries in object storage, not directly in PostgreSQL;
-    store metadata and object keys in the Media Service database.
+    store metadata and object keys in the Media Service's assigned
+    schema.
 
 ------------------------------------------------------------------------
 
@@ -1060,7 +1063,7 @@ At the end of each sprint:
   Frontend route conflicts            Agent 1 owns route registry;
                                       feature agents own feature folders
 
-  Cross-service database coupling     Database-per-service ownership;
+  Cross-service database coupling     Schema ownership per service;
                                       APIs/events for communication
 
   Too many technologies too early     REST first; add gRPC/mTLS/advanced
@@ -1142,7 +1145,7 @@ Do these steps before parallel coding begins:
     package manager.
 -   [ ] Agree on API response/error conventions.
 -   [ ] Agree on JWT claims and role names.
--   [ ] Agree on PostgreSQL database ownership.
+-   [ ] Confirm the single `circleup` database and the 11 schema owners.
 -   [ ] Create service health endpoint conventions.
 -   [ ] Publish initial API contracts.
 -   [ ] Create the first sprint backlog and assign tasks.
@@ -1199,10 +1202,11 @@ files such as Docker Compose, NGINX routing, shared frontend route
 registration and environment templates prevents common merge conflicts.
 
 API contracts are agreed before consumers integrate with a service. Each
-service owns its database and migrations, so services do not become
-tightly coupled through direct database access. The team starts with
-REST and a modest local infrastructure setup; advanced distributed
-technologies can be introduced after the MVP workflows are stable.
+service owns its assigned schema and migrations inside the single
+`circleup` database, so services do not become tightly coupled through
+direct database access. The team starts with REST and a modest local
+infrastructure setup; advanced distributed technologies can be
+introduced after the MVP workflows are stable.
 
 The four sprints move from foundation, to core business logic, to
 frontend integration, and finally to hardening and release. Each sprint
