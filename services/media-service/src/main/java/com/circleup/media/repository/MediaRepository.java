@@ -16,4 +16,6 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 	List<Media> findByUploadedByOrderByCreatedAtDesc(UUID uploadedBy);
 
 	Optional<Media> findByIdAndGroupId(UUID id, UUID groupId);
+
+	boolean existsByAlbumId(UUID albumId);
 }

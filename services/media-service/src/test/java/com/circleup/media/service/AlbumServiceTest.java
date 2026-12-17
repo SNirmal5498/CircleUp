@@ -8,6 +8,7 @@ import com.circleup.media.dto.UpdateAlbumRequest;
 import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.repository.AlbumRepository;
+import com.circleup.media.repository.MediaRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,6 +35,9 @@ class AlbumServiceTest {
 	private AlbumRepository albumRepository;
 
 	@Mock
+	private MediaRepository mediaRepository;
+
+	@Mock
 	private GroupMembershipClient groupMembershipClient;
 
 	private AlbumService albumService;
@@ -42,7 +46,7 @@ class AlbumServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		albumService = new AlbumService(albumRepository, groupMembershipClient);
+		albumService = new AlbumService(albumRepository, mediaRepository, groupMembershipClient);
 		groupId = UUID.randomUUID();
 		userId = UUID.randomUUID();
 	}
@@ -230,5 +234,43 @@ class AlbumServiceTest {
 		assertThrows(InvalidRequestException.class,
 				() -> albumService.updateAlbum(UUID.randomUUID(), empty, userId, false));
 		verify(albumRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void deleteAlbumDeletesEmptyAlbumForCreator() {
+		UUID albumId = UUID.randomUUID();
+		Album album = new Album();
+		album.setId(albumId);
+		album.setGroupId(groupId);
+		album.setCreatedBy(userId);
+		album.setTitle("Empty Album");
+		album.setVisibility(AlbumVisibility.GROUP_MEMBERS);
+
+		when(albumRepository.findById(albumId)).thenReturn(Optional.of(album));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.existsByAlbumId(albumId)).thenReturn(false);
+
+		albumService.deleteAlbum(albumId, userId, false);
+
+		verify(albumRepository).delete(album);
+		verify(albumRepository).flush();
+	}
+
+	@Test
+	void deleteAlbumThrowsConflictWhenAlbumContainsMedia() {
+		UUID albumId = UUID.randomUUID();
+		Album album = new Album();
+		album.setId(albumId);
+		album.setGroupId(groupId);
+		album.setCreatedBy(userId);
+		album.setTitle("Non-Empty Album");
+		album.setVisibility(AlbumVisibility.GROUP_MEMBERS);
+
+		when(albumRepository.findById(albumId)).thenReturn(Optional.of(album));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.existsByAlbumId(albumId)).thenReturn(true);
+
+		assertThrows(ResourceConflictException.class, () -> albumService.deleteAlbum(albumId, userId, false));
+		verify(albumRepository, never()).delete(any());
 	}
 }

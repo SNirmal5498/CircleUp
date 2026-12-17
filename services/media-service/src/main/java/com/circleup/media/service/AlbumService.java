@@ -7,6 +7,7 @@ import com.circleup.media.dto.UpdateAlbumRequest;
 import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.repository.AlbumRepository;
+import com.circleup.media.repository.MediaRepository;
 import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,10 +24,16 @@ import java.util.UUID;
 public class AlbumService {
 
 	private final AlbumRepository albumRepository;
+	private final MediaRepository mediaRepository;
 	private final GroupMembershipClient groupMembershipClient;
 
-	public AlbumService(AlbumRepository albumRepository, GroupMembershipClient groupMembershipClient) {
+	public AlbumService(
+			AlbumRepository albumRepository,
+			MediaRepository mediaRepository,
+			GroupMembershipClient groupMembershipClient
+	) {
 		this.albumRepository = albumRepository;
+		this.mediaRepository = mediaRepository;
 		this.groupMembershipClient = groupMembershipClient;
 	}
 
@@ -138,6 +145,34 @@ public class AlbumService {
 
 		Album saved = albumRepository.saveAndFlush(album);
 		return AlbumResponse.from(saved);
+	}
+
+	/**
+	 * Deletes an empty album after verifying group membership and ownership/admin permissions.
+	 */
+	@Transactional
+	public void deleteAlbum(UUID albumId, UUID authenticatedUserId, boolean isAdmin) {
+		Objects.requireNonNull(albumId, "albumId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		Album album = albumRepository.findById(albumId)
+				.orElseThrow(() -> new ResourceNotFoundException("Album not found."));
+
+		if (!groupMembershipClient.isGroupMember(album.getGroupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		// Group admin/owner verification is pending Group Service contract confirmation.
+		if (!isAdmin && !authenticatedUserId.equals(album.getCreatedBy())) {
+			throw new GroupAccessDeniedException("You do not have permission to delete this album.");
+		}
+
+		if (mediaRepository.existsByAlbumId(albumId)) {
+			throw new ResourceConflictException("Album cannot be deleted while it still contains media items.");
+		}
+
+		albumRepository.delete(album);
+		albumRepository.flush();
 	}
 
 	private void validateUpdateRequest(UpdateAlbumRequest request) {

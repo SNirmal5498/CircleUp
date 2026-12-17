@@ -5,6 +5,7 @@ import com.circleup.media.security.ApiErrorResponse;
 import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
 import com.circleup.media.service.GroupAccessDeniedException;
 import com.circleup.media.service.InvalidRequestException;
+import com.circleup.media.service.ResourceConflictException;
 import com.circleup.media.service.ResourceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
@@ -140,6 +141,20 @@ public class GlobalExceptionHandler {
 		return buildResponse(
 				HttpStatus.NOT_FOUND,
 				"RESOURCE_NOT_FOUND",
+				ex.getMessage(),
+				request,
+				Collections.emptyList()
+		);
+	}
+
+	@ExceptionHandler(ResourceConflictException.class)
+	public ResponseEntity<ApiErrorResponse> handleConflict(
+			ResourceConflictException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.CONFLICT,
+				"CONFLICT",
 				ex.getMessage(),
 				request,
 				Collections.emptyList()

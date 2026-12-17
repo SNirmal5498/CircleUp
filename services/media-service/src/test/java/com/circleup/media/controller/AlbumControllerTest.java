@@ -5,6 +5,8 @@ import com.circleup.media.client.GroupMembershipUnavailableException;
 import com.circleup.media.config.JwtProperties;
 import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
+import com.circleup.media.entity.Media;
+import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaRepository;
 import io.jsonwebtoken.Jwts;
@@ -31,10 +33,12 @@ import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -753,6 +757,129 @@ class AlbumControllerTest {
 								"""))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+	}
+
+	@Test
+	void deleteAlbumCreatorDeletesEmptyAlbumSuccessfully() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Empty Album", null,
+				AlbumVisibility.GROUP_MEMBERS, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNoContent());
+
+		assertFalse(albumRepository.findById(album.getId()).isPresent());
+	}
+
+	@Test
+	void deleteAlbumRejectsAlbumContainingMediaWith409AndPreservesMediaRecords() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Album With Media", null,
+				AlbumVisibility.GROUP_MEMBERS, Instant.now());
+		Media media = saveMedia(album, groupId, userId);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409))
+				.andExpect(jsonPath("$.code").value("CONFLICT"))
+				.andExpect(jsonPath("$.path").value("/api/media/albums/" + album.getId()));
+
+		assertTrue(albumRepository.findById(album.getId()).isPresent());
+		assertTrue(mediaRepository.findById(media.getId()).isPresent());
+	}
+
+	@Test
+	void deleteAlbumAllowsRoleAdminWhoIsGroupMemberAndDeniesNonMemberRoleAdmin() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		Album album = saveAlbum(groupId, creatorId, "Creator Album", null,
+				AlbumVisibility.PRIVATE, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		String adminToken = generateAccessToken(userId, List.of("ROLE_ADMIN"));
+
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		assertTrue(albumRepository.findById(album.getId()).isPresent());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isNoContent());
+		assertFalse(albumRepository.findById(album.getId()).isPresent());
+	}
+
+	@Test
+	void deleteAlbumDeniesOrdinaryNonCreatorMemberAndNonMember() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		Album album = saveAlbum(groupId, creatorId, "Creator Album", null,
+				AlbumVisibility.GROUP_MEMBERS, Instant.now());
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		assertTrue(albumRepository.findById(album.getId()).isPresent());
+	}
+
+	@Test
+	void deleteAlbumHandlesUnavailableUnknownInvalidUuidAndUnauthenticated() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", null,
+				AlbumVisibility.GROUP_MEMBERS, Instant.now());
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		mockMvc.perform(delete("/api/media/albums/{albumId}", UUID.randomUUID())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+		mockMvc.perform(delete("/api/media/albums/{albumId}", "not-a-uuid")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
+
+		mockMvc.perform(delete("/api/media/albums/{albumId}", album.getId()))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
+	private Media saveMedia(Album album, UUID targetGroupId, UUID uploadedBy) {
+		Media media = new Media();
+		media.setAlbum(album);
+		media.setGroupId(targetGroupId);
+		media.setUploadedBy(uploadedBy);
+		media.setMediaType(com.circleup.media.entity.MediaType.IMAGE);
+		media.setOriginalFilename("photo.jpg");
+		media.setContentType("image/jpeg");
+		media.setFileSizeBytes(1024L);
+		media.setStorageBucket("circleup-media");
+		media.setStorageKey("groups/" + targetGroupId + "/" + UUID.randomUUID() + ".jpg");
+		media.setUploadStatus(UploadStatus.READY);
+		return mediaRepository.saveAndFlush(media);
 	}
 
 	private Album saveAlbum(
