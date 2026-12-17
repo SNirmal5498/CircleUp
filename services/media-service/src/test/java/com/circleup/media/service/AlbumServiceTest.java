@@ -15,6 +15,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -102,5 +103,50 @@ class AlbumServiceTest {
 
 		assertThrows(GroupMembershipUnavailableException.class, () -> albumService.createAlbum(request, userId));
 		verify(albumRepository, never()).save(any());
+	}
+
+	@Test
+	void listsVisibleAlbumsForRegularGroupMember() {
+		Album album = new Album();
+		album.setId(UUID.randomUUID());
+		album.setGroupId(groupId);
+		album.setCreatedBy(userId);
+		album.setTitle("Visible");
+		album.setVisibility(AlbumVisibility.GROUP_MEMBERS);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(albumRepository.findVisibleAlbumsForMember(groupId, userId)).thenReturn(List.of(album));
+
+		List<AlbumResponse> result = albumService.listGroupAlbums(groupId, userId, false);
+
+		assertEquals(1, result.size());
+		assertEquals("Visible", result.get(0).title());
+		verify(albumRepository, never()).findByGroupIdOrderByCreatedAtDesc(any());
+	}
+
+	@Test
+	void listsAllAlbumsInGroupForRoleAdmin() {
+		Album privateAlbum = new Album();
+		privateAlbum.setId(UUID.randomUUID());
+		privateAlbum.setGroupId(groupId);
+		privateAlbum.setCreatedBy(UUID.randomUUID());
+		privateAlbum.setTitle("Other Private");
+		privateAlbum.setVisibility(AlbumVisibility.PRIVATE);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(albumRepository.findByGroupIdOrderByCreatedAtDesc(groupId)).thenReturn(List.of(privateAlbum));
+
+		List<AlbumResponse> result = albumService.listGroupAlbums(groupId, userId, true);
+
+		assertEquals(1, result.size());
+		assertEquals(AlbumVisibility.PRIVATE, result.get(0).visibility());
+		verify(albumRepository, never()).findVisibleAlbumsForMember(any(), any());
+	}
+
+	@Test
+	void listGroupAlbumsRejectsNonMember() {
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+
+		assertThrows(GroupAccessDeniedException.class, () -> albumService.listGroupAlbums(groupId, userId, false));
 	}
 }

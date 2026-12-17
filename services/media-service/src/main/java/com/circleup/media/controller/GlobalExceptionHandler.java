@@ -13,6 +13,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -52,6 +53,20 @@ public class GlobalExceptionHandler {
 				HttpStatus.BAD_REQUEST,
 				"INVALID_REQUEST_BODY",
 				"Malformed request body or invalid field value.",
+				request,
+				Collections.emptyList()
+		);
+	}
+
+	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
+	public ResponseEntity<ApiErrorResponse> handleTypeMismatch(
+			MethodArgumentTypeMismatchException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.BAD_REQUEST,
+				"INVALID_PARAMETER",
+				"Invalid value for parameter '" + ex.getName() + "'.",
 				request,
 				Collections.emptyList()
 		);

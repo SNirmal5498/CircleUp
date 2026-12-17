@@ -9,6 +9,7 @@ import com.circleup.media.repository.AlbumRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -47,5 +48,26 @@ public class AlbumService {
 
 		Album saved = albumRepository.save(album);
 		return AlbumResponse.from(saved);
+	}
+
+	/**
+	 * Lists visible albums in the requested group for an authenticated group member.
+	 */
+	@Transactional(readOnly = true)
+	public List<AlbumResponse> listGroupAlbums(UUID groupId, UUID authenticatedUserId, boolean isAdmin) {
+		Objects.requireNonNull(groupId, "groupId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		if (!groupMembershipClient.isGroupMember(groupId, authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		List<Album> albums = isAdmin
+				? albumRepository.findByGroupIdOrderByCreatedAtDesc(groupId)
+				: albumRepository.findVisibleAlbumsForMember(groupId, authenticatedUserId);
+
+		return albums.stream()
+				.map(AlbumResponse::from)
+				.toList();
 	}
 }
