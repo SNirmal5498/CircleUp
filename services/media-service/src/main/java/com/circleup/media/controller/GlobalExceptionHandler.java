@@ -4,6 +4,7 @@ import com.circleup.media.client.GroupMembershipUnavailableException;
 import com.circleup.media.security.ApiErrorResponse;
 import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
 import com.circleup.media.service.GroupAccessDeniedException;
+import com.circleup.media.service.ResourceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -111,6 +112,20 @@ public class GlobalExceptionHandler {
 				HttpStatus.FORBIDDEN,
 				"FORBIDDEN",
 				"You do not have permission to access this resource.",
+				request,
+				Collections.emptyList()
+		);
+	}
+
+	@ExceptionHandler(ResourceNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleNotFound(
+			ResourceNotFoundException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.NOT_FOUND,
+				"RESOURCE_NOT_FOUND",
+				ex.getMessage(),
 				request,
 				Collections.emptyList()
 		);

@@ -53,6 +53,16 @@ public class AlbumController {
 		return ResponseEntity.ok(albumService.listGroupAlbums(groupId, authenticatedUserId, isAdmin));
 	}
 
+	@GetMapping("/albums/{albumId}")
+	public ResponseEntity<AlbumResponse> getAlbumById(
+			@PathVariable UUID albumId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		return ResponseEntity.ok(albumService.getAlbumById(albumId, authenticatedUserId, isAdmin));
+	}
+
 	private boolean hasRole(Authentication authentication, String role) {
 		return authentication.getAuthorities().stream()
 				.anyMatch(authority -> role.equals(authority.getAuthority()));

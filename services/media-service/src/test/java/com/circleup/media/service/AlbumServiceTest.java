@@ -16,6 +16,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -148,5 +149,45 @@ class AlbumServiceTest {
 		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
 
 		assertThrows(GroupAccessDeniedException.class, () -> albumService.listGroupAlbums(groupId, userId, false));
+	}
+
+	@Test
+	void getAlbumByIdThrowsNotFoundWhenMissing() {
+		UUID albumId = UUID.randomUUID();
+		when(albumRepository.findById(albumId)).thenReturn(Optional.empty());
+
+		assertThrows(ResourceNotFoundException.class, () -> albumService.getAlbumById(albumId, userId, false));
+	}
+
+	@Test
+	void getAlbumByIdAllowsMemberForGroupMembersAlbum() {
+		Album album = new Album();
+		album.setId(UUID.randomUUID());
+		album.setGroupId(groupId);
+		album.setCreatedBy(UUID.randomUUID());
+		album.setTitle("Shared");
+		album.setVisibility(AlbumVisibility.GROUP_MEMBERS);
+
+		when(albumRepository.findById(album.getId())).thenReturn(Optional.of(album));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		AlbumResponse response = albumService.getAlbumById(album.getId(), userId, false);
+		assertEquals(album.getId(), response.id());
+		assertEquals("Shared", response.title());
+	}
+
+	@Test
+	void getAlbumByIdRejectsOtherMemberForPrivateAlbum() {
+		Album album = new Album();
+		album.setId(UUID.randomUUID());
+		album.setGroupId(groupId);
+		album.setCreatedBy(UUID.randomUUID());
+		album.setTitle("Private");
+		album.setVisibility(AlbumVisibility.PRIVATE);
+
+		when(albumRepository.findById(album.getId())).thenReturn(Optional.of(album));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		assertThrows(GroupAccessDeniedException.class, () -> albumService.getAlbumById(album.getId(), userId, false));
 	}
 }

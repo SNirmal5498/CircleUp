@@ -70,4 +70,28 @@ public class AlbumService {
 				.map(AlbumResponse::from)
 				.toList();
 	}
+
+	/**
+	 * Retrieves a single album by ID after verifying group membership and visibility rules.
+	 */
+	@Transactional(readOnly = true)
+	public AlbumResponse getAlbumById(UUID albumId, UUID authenticatedUserId, boolean isAdmin) {
+		Objects.requireNonNull(albumId, "albumId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		Album album = albumRepository.findById(albumId)
+				.orElseThrow(() -> new ResourceNotFoundException("Album not found."));
+
+		if (!groupMembershipClient.isGroupMember(album.getGroupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		if (album.getVisibility() == AlbumVisibility.PRIVATE
+				&& !isAdmin
+				&& !authenticatedUserId.equals(album.getCreatedBy())) {
+			throw new GroupAccessDeniedException("You do not have permission to view this private album.");
+		}
+
+		return AlbumResponse.from(album);
+	}
 }

@@ -393,6 +393,131 @@ class AlbumControllerTest {
 				.andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
 	}
 
+	@Test
+	void getAlbumByIdAllowsGroupMemberForGroupMembersAlbum() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		Album album = saveAlbum(groupId, creatorId, "Shared Album", AlbumVisibility.GROUP_MEMBERS, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		// Query param userId must not override authenticated SecurityContext userId
+		mockMvc.perform(get("/api/media/albums/{albumId}", album.getId())
+						.param("userId", creatorId.toString())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(album.getId().toString()))
+				.andExpect(jsonPath("$.groupId").value(groupId.toString()))
+				.andExpect(jsonPath("$.createdBy").value(creatorId.toString()))
+				.andExpect(jsonPath("$.title").value("Shared Album"))
+				.andExpect(jsonPath("$.visibility").value("GROUP_MEMBERS"));
+	}
+
+	@Test
+	void getAlbumByIdAllowsCreatorForPrivateAlbum() throws Exception {
+		Album album = saveAlbum(groupId, userId, "My Private Album", AlbumVisibility.PRIVATE, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(album.getId().toString()))
+				.andExpect(jsonPath("$.visibility").value("PRIVATE"));
+	}
+
+	@Test
+	void getAlbumByIdRejectsOtherGroupMemberForPrivateAlbumWith403() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		Album album = saveAlbum(groupId, creatorId, "Creator Private Album", AlbumVisibility.PRIVATE, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		// Also verify query param userId cannot impersonate the creator
+		mockMvc.perform(get("/api/media/albums/{albumId}", album.getId())
+						.param("userId", creatorId.toString())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.status").value(403))
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
+	void getAlbumByIdAllowsRoleAdminForPrivateAlbum() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		Album album = saveAlbum(groupId, creatorId, "Creator Private Album", AlbumVisibility.PRIVATE, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String adminToken = generateAccessToken(userId, List.of("ROLE_ADMIN"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(album.getId().toString()))
+				.andExpect(jsonPath("$.visibility").value("PRIVATE"));
+	}
+
+	@Test
+	void getAlbumByIdRejectsNonMemberWith403() throws Exception {
+		Album album = saveAlbum(groupId, UUID.randomUUID(), "Shared Album", AlbumVisibility.GROUP_MEMBERS, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.status").value(403))
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
+	void getAlbumByIdReturns503WhenMembershipServiceUnavailable() throws Exception {
+		Album album = saveAlbum(groupId, UUID.randomUUID(), "Shared Album", AlbumVisibility.GROUP_MEMBERS, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.status").value(503))
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+	}
+
+	@Test
+	void getAlbumByIdReturns404ForUnknownAlbumId() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}", UUID.randomUUID())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.status").value(404))
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+	}
+
+	@Test
+	void getAlbumByIdRejectsInvalidAlbumUuidWith400() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}", "not-a-uuid")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
+	}
+
+	@Test
+	void getAlbumByIdRejectsMissingAuthenticationWith401() throws Exception {
+		mockMvc.perform(get("/api/media/albums/{albumId}", UUID.randomUUID()))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.status").value(401))
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
 	private Album saveAlbum(
 			UUID targetGroupId,
 			UUID createdBy,
