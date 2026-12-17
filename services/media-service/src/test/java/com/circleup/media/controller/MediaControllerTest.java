@@ -862,6 +862,168 @@ class MediaControllerTest {
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 	}
 
+	@Test
+	void listAlbumMediaReturnsOnlyReadyItemsInRequestedAlbumWithPaginationAndNoStorageDetails() throws Exception {
+		UUID otherMember = UUID.randomUUID();
+		Album targetAlbum = saveAlbum(groupId, otherMember, "Trip Album", AlbumVisibility.GROUP_MEMBERS);
+		Album otherAlbum = saveAlbum(groupId, otherMember, "Other Album", AlbumVisibility.GROUP_MEMBERS);
+
+		// Excluded: PENDING, FAILED, and items in otherAlbum
+		saveMediaWithStatus(targetAlbum, groupId, otherMember, "pending.jpg",
+				UploadStatus.PENDING, Instant.parse("2026-12-17T12:00:00Z"));
+		saveMediaWithStatus(targetAlbum, groupId, otherMember, "failed.jpg",
+				UploadStatus.FAILED, Instant.parse("2026-12-17T11:50:00Z"));
+		saveMediaWithStatus(otherAlbum, groupId, otherMember, "other-album.jpg",
+				UploadStatus.READY, Instant.parse("2026-12-17T11:40:00Z"));
+
+		// Included: 3 READY items in targetAlbum
+		saveMediaWithStatus(targetAlbum, groupId, otherMember, "ready-1.jpg",
+				UploadStatus.READY, Instant.parse("2026-12-17T10:00:00Z"));
+		saveMediaWithStatus(targetAlbum, groupId, otherMember, "ready-2.jpg",
+				UploadStatus.READY, Instant.parse("2026-12-17T09:00:00Z"));
+		saveMediaWithStatus(targetAlbum, groupId, otherMember, "ready-3.jpg",
+				UploadStatus.READY, Instant.parse("2026-12-17T08:00:00Z"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		// Page 0, size 2
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", targetAlbum.getId())
+						.param("page", "0")
+						.param("size", "2")
+						.param("groupId", UUID.randomUUID().toString())
+						.param("userId", otherMember.toString())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content", hasSize(2)))
+				.andExpect(jsonPath("$.page").value(0))
+				.andExpect(jsonPath("$.size").value(2))
+				.andExpect(jsonPath("$.totalElements").value(3))
+				.andExpect(jsonPath("$.totalPages").value(2))
+				.andExpect(jsonPath("$.content[0].originalFilename").value("ready-1.jpg"))
+				.andExpect(jsonPath("$.content[0].storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.content[0].storageKey").doesNotExist())
+				.andExpect(jsonPath("$.content[1].originalFilename").value("ready-2.jpg"));
+
+		// Page 1, size 2 (boundary)
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", targetAlbum.getId())
+						.param("page", "1")
+						.param("size", "2")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content", hasSize(1)))
+				.andExpect(jsonPath("$.page").value(1))
+				.andExpect(jsonPath("$.totalElements").value(3))
+				.andExpect(jsonPath("$.content[0].originalFilename").value("ready-3.jpg"));
+
+		// Out-of-range page 2, size 2
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", targetAlbum.getId())
+						.param("page", "2")
+						.param("size", "2")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content", hasSize(0)))
+				.andExpect(jsonPath("$.totalElements").value(3))
+				.andExpect(jsonPath("$.totalPages").value(2));
+	}
+
+	@Test
+	void listAlbumMediaReturnsEmptyPageAndEnforcesPrivateAlbumRules() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		UUID otherMemberId = UUID.randomUUID();
+
+		Album emptyAlbum = saveAlbum(groupId, creatorId, "Empty", AlbumVisibility.GROUP_MEMBERS);
+		Album privateAlbum = saveAlbum(groupId, creatorId, "Private", AlbumVisibility.PRIVATE);
+		saveMediaWithStatus(privateAlbum, groupId, creatorId, "secret.jpg", UploadStatus.READY, Instant.now());
+
+		// Empty album
+		when(groupMembershipClient.isGroupMember(groupId, otherMemberId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", emptyAlbum.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(otherMemberId, List.of("ROLE_USER"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content", hasSize(0)))
+				.andExpect(jsonPath("$.totalElements").value(0))
+				.andExpect(jsonPath("$.totalPages").value(0));
+
+		// Private album denied to ordinary member (403)
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", privateAlbum.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(otherMemberId, List.of("ROLE_USER"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Private album allowed to creator (200)
+		when(groupMembershipClient.isGroupMember(groupId, creatorId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", privateAlbum.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(creatorId, List.of("ROLE_USER"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content", hasSize(1)))
+				.andExpect(jsonPath("$.content[0].originalFilename").value("secret.jpg"));
+
+		// Private album allowed to verified ROLE_ADMIN (200), denied to non-member ROLE_ADMIN (403)
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", privateAlbum.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content", hasSize(1)));
+
+		doReturn(false).when(groupMembershipClient).isGroupMember(groupId, userId);
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", privateAlbum.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
+	void listAlbumMediaHandlesNonMemberUnavailableMissingAlbumInvalidInputsAndUnauthenticated()
+			throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", AlbumVisibility.GROUP_MEMBERS);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", UUID.randomUUID())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", "not-a-uuid")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", album.getId())
+						.param("page", "-1")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", album.getId())
+						.param("size", "101")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		mockMvc.perform(get("/api/media/albums/{albumId}/items", album.getId()))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
 	private Media saveMediaWithStatus(
 			Album album,
 			UUID targetGroupId,

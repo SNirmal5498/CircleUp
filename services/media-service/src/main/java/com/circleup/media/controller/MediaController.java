@@ -3,6 +3,7 @@ package com.circleup.media.controller;
 import com.circleup.media.dto.CompleteUploadRequest;
 import com.circleup.media.dto.CreateUploadUrlRequest;
 import com.circleup.media.dto.MediaItemResponse;
+import com.circleup.media.dto.PageResponse;
 import com.circleup.media.dto.PagedResponse;
 import com.circleup.media.dto.UploadUrlResponse;
 import com.circleup.media.service.MediaService;
@@ -67,6 +68,18 @@ public class MediaController {
 		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
 		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
 		return ResponseEntity.ok(mediaService.listGroupMedia(groupId, authenticatedUserId, isAdmin, page, size));
+	}
+
+	@GetMapping("/albums/{albumId}/items")
+	public ResponseEntity<PageResponse<MediaItemResponse>> listAlbumMedia(
+			@PathVariable UUID albumId,
+			@RequestParam(defaultValue = "0") int page,
+			@RequestParam(defaultValue = "20") int size,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		return ResponseEntity.ok(mediaService.listAlbumMedia(albumId, authenticatedUserId, isAdmin, page, size));
 	}
 
 	@GetMapping("/{mediaId}")

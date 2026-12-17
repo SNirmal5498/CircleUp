@@ -8,8 +8,10 @@ import com.circleup.media.config.MinioProperties;
 import com.circleup.media.dto.CompleteUploadRequest;
 import com.circleup.media.dto.CreateUploadUrlRequest;
 import com.circleup.media.dto.MediaItemResponse;
+import com.circleup.media.dto.PageResponse;
 import com.circleup.media.dto.PagedResponse;
 import com.circleup.media.dto.UploadUrlResponse;
+import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.entity.Media;
 import com.circleup.media.entity.MediaType;
@@ -280,5 +282,37 @@ class MediaServiceTest {
 		when(mediaRepository.deleteByMediaId(mediaId)).thenReturn(0);
 
 		assertThrows(ResourceNotFoundException.class, () -> mediaService.deleteMediaItem(mediaId, userId, false));
+	}
+
+	@Test
+	void listAlbumMediaThrowsNotFoundWhenAlbumMissing() {
+		UUID albumId = UUID.randomUUID();
+		when(albumRepository.findById(albumId)).thenReturn(Optional.empty());
+
+		assertThrows(ResourceNotFoundException.class, () -> mediaService.listAlbumMedia(albumId, userId, false, 0, 20));
+	}
+
+	@Test
+	void listAlbumMediaEnforcesPrivateAlbumVisibilityAndReturnsPageResponse() {
+		UUID albumId = UUID.randomUUID();
+		UUID creatorId = UUID.randomUUID();
+		Album privateAlbum = new Album();
+		privateAlbum.setId(albumId);
+		privateAlbum.setGroupId(groupId);
+		privateAlbum.setCreatedBy(creatorId);
+		privateAlbum.setVisibility(AlbumVisibility.PRIVATE);
+
+		when(albumRepository.findById(albumId)).thenReturn(Optional.of(privateAlbum));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		assertThrows(GroupAccessDeniedException.class,
+				() -> mediaService.listAlbumMedia(albumId, userId, false, 0, 20));
+
+		when(mediaRepository.findReadyMediaByAlbumId(eq(albumId), eq(PageRequest.of(0, 20))))
+				.thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
+
+		PageResponse<MediaItemResponse> adminResult = mediaService.listAlbumMedia(albumId, userId, true, 0, 20);
+		assertEquals(0, adminResult.content().size());
+		assertEquals(0L, adminResult.totalElements());
 	}
 }

@@ -119,4 +119,26 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 	@Transactional
 	@Query("DELETE FROM Media m WHERE m.id = :mediaId")
 	int deleteByMediaId(@Param("mediaId") UUID mediaId);
+
+	@Query(
+			value = """
+					SELECT new com.circleup.media.dto.MediaItemResponse(
+						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
+						m.originalFilename, m.contentType, m.fileSizeBytes,
+						m.uploadStatus, m.caption, m.createdAt
+					)
+					FROM Media m
+					JOIN m.album a
+					WHERE a.id = :albumId
+					  AND m.uploadStatus = com.circleup.media.entity.UploadStatus.READY
+					ORDER BY m.createdAt DESC
+					""",
+			countQuery = """
+					SELECT COUNT(m)
+					FROM Media m
+					WHERE m.album.id = :albumId
+					  AND m.uploadStatus = com.circleup.media.entity.UploadStatus.READY
+					"""
+	)
+	Page<MediaItemResponse> findReadyMediaByAlbumId(@Param("albumId") UUID albumId, Pageable pageable);
 }

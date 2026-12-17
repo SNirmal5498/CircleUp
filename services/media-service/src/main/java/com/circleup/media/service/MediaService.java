@@ -5,6 +5,7 @@ import com.circleup.media.config.MinioProperties;
 import com.circleup.media.dto.CompleteUploadRequest;
 import com.circleup.media.dto.CreateUploadUrlRequest;
 import com.circleup.media.dto.MediaItemResponse;
+import com.circleup.media.dto.PageResponse;
 import com.circleup.media.dto.PagedResponse;
 import com.circleup.media.dto.UploadUrlResponse;
 import com.circleup.media.entity.Album;
@@ -190,6 +191,39 @@ public class MediaService {
 				: mediaRepository.findVisibleMediaForMember(groupId, authenticatedUserId, pageable);
 
 		return PagedResponse.from(result);
+	}
+
+	/**
+	 * Lists paginated READY media items belonging to an album after verifying membership and visibility.
+	 */
+	@Transactional(readOnly = true)
+	public PageResponse<MediaItemResponse> listAlbumMedia(
+			UUID albumId,
+			UUID authenticatedUserId,
+			boolean isAdmin,
+			int page,
+			int size
+	) {
+		Objects.requireNonNull(albumId, "albumId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		validatePagination(page, size);
+
+		Album album = albumRepository.findById(albumId)
+				.orElseThrow(() -> new ResourceNotFoundException("Album not found."));
+
+		if (!groupMembershipClient.isGroupMember(album.getGroupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		if (album.getVisibility() == AlbumVisibility.PRIVATE
+				&& !isAdmin
+				&& !authenticatedUserId.equals(album.getCreatedBy())) {
+			throw new GroupAccessDeniedException("You do not have permission to view this private album.");
+		}
+
+		Pageable pageable = PageRequest.of(page, size);
+		return PageResponse.from(mediaRepository.findReadyMediaByAlbumId(albumId, pageable));
 	}
 
 	/**
