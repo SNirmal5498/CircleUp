@@ -85,4 +85,60 @@ class ExpenseServiceTest {
 				List.of(payerId)
 		)).isInstanceOf(IllegalArgumentException.class);
 	}
+
+	@Test
+	void createFixedExpensePersistsCustomSharesAndValidatesSum() {
+		UUID groupId = UUID.randomUUID();
+		UUID payerId = UUID.randomUUID();
+		UUID member2Id = UUID.randomUUID();
+
+		Expense saved = expenseService.createFixedExpense(
+				groupId,
+				"Dinner",
+				new BigDecimal("120.00"),
+				payerId,
+				LocalDate.of(2026, 12, 17),
+				List.of(
+						new FixedSplitShare(payerId, new BigDecimal("70.00")),
+						new FixedSplitShare(member2Id, new BigDecimal("50.00"))
+				)
+		);
+
+		assertThat(saved.getId()).isNotNull();
+		assertThat(saved.getSplitType()).isEqualTo(SplitType.FIXED);
+		List<ExpenseSplit> persisted = expenseSplitRepository.findByExpenseId(saved.getId());
+		assertThat(persisted).hasSize(2);
+		assertThat(MoneyPolicy.sum(persisted.stream().map(ExpenseSplit::getShareAmount).toList()))
+				.isEqualByComparingTo("120.00");
+	}
+
+	@Test
+	void createPercentageExpensePersistsRoundedSharesAndPercentages() {
+		UUID groupId = UUID.randomUUID();
+		UUID payerId = UUID.randomUUID();
+		UUID member2Id = UUID.randomUUID();
+		UUID member3Id = UUID.randomUUID();
+
+		Expense saved = expenseService.createPercentageExpense(
+				groupId,
+				"Hotel booking",
+				new BigDecimal("10.00"),
+				payerId,
+				LocalDate.of(2026, 12, 17),
+				List.of(
+						new PercentageSplitShare(payerId, new BigDecimal("33.33")),
+						new PercentageSplitShare(member2Id, new BigDecimal("33.33")),
+						new PercentageSplitShare(member3Id, new BigDecimal("33.34"))
+				)
+		);
+
+		assertThat(saved.getId()).isNotNull();
+		assertThat(saved.getSplitType()).isEqualTo(SplitType.PERCENTAGE);
+		List<ExpenseSplit> persisted = expenseSplitRepository.findByExpenseId(saved.getId());
+		assertThat(persisted).hasSize(3);
+		assertThat(MoneyPolicy.sum(persisted.stream().map(ExpenseSplit::getShareAmount).toList()))
+				.isEqualByComparingTo("10.00");
+		assertThat(MoneyPolicy.sum(persisted.stream().map(ExpenseSplit::getSharePercentage).toList()))
+				.isEqualByComparingTo("100.00");
+	}
 }

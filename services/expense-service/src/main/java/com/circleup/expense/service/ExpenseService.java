@@ -15,7 +15,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Application service for managing group expenses and equal splits.
+ * Application service for managing group expenses and splits.
  */
 @Service
 @Transactional
@@ -23,12 +23,18 @@ public class ExpenseService {
 
 	private final ExpenseRepository expenseRepository;
 	private final EqualSplitCalculator equalSplitCalculator;
+	private final FixedSplitCalculator fixedSplitCalculator;
+	private final PercentageSplitCalculator percentageSplitCalculator;
 
 	public ExpenseService(
 			ExpenseRepository expenseRepository,
-			EqualSplitCalculator equalSplitCalculator) {
+			EqualSplitCalculator equalSplitCalculator,
+			FixedSplitCalculator fixedSplitCalculator,
+			PercentageSplitCalculator percentageSplitCalculator) {
 		this.expenseRepository = expenseRepository;
 		this.equalSplitCalculator = equalSplitCalculator;
+		this.fixedSplitCalculator = fixedSplitCalculator;
+		this.percentageSplitCalculator = percentageSplitCalculator;
 	}
 
 	/**
@@ -41,31 +47,54 @@ public class ExpenseService {
 			UUID paidByUserId,
 			LocalDate expenseDate,
 			List<UUID> participantUserIds) {
-		Objects.requireNonNull(groupId, "Group ID must not be null");
-		Objects.requireNonNull(expenseDate, "Expense date must not be null");
-		if (description == null || description.isBlank()) {
-			throw new IllegalArgumentException("Expense description must not be blank");
-		}
-
+		validateExpenseMetadata(groupId, description, expenseDate);
 		BigDecimal normalizedTotal = MoneyPolicy.round(totalAmount);
 		List<ExpenseSplit> splits = equalSplitCalculator.calculate(
 				normalizedTotal,
 				paidByUserId,
 				participantUserIds
 		);
+		return saveExpenseWithSplits(groupId, description, normalizedTotal, SplitType.EQUAL, paidByUserId, expenseDate, splits);
+	}
 
-		Expense expense = new Expense(
-				groupId,
-				description.trim(),
+	/**
+	 * Creates and persists a new group expense using explicit fixed member amounts.
+	 */
+	public Expense createFixedExpense(
+			UUID groupId,
+			String description,
+			BigDecimal totalAmount,
+			UUID paidByUserId,
+			LocalDate expenseDate,
+			List<FixedSplitShare> allocations) {
+		validateExpenseMetadata(groupId, description, expenseDate);
+		BigDecimal normalizedTotal = MoneyPolicy.round(totalAmount);
+		List<ExpenseSplit> splits = fixedSplitCalculator.calculate(
 				normalizedTotal,
-				SplitType.EQUAL,
 				paidByUserId,
-				expenseDate
+				allocations
 		);
-		for (ExpenseSplit split : splits) {
-			expense.addSplit(split);
-		}
-		return expenseRepository.save(expense);
+		return saveExpenseWithSplits(groupId, description, normalizedTotal, SplitType.FIXED, paidByUserId, expenseDate, splits);
+	}
+
+	/**
+	 * Creates and persists a new group expense split by participant percentages summing to 100.00%.
+	 */
+	public Expense createPercentageExpense(
+			UUID groupId,
+			String description,
+			BigDecimal totalAmount,
+			UUID paidByUserId,
+			LocalDate expenseDate,
+			List<PercentageSplitShare> allocations) {
+		validateExpenseMetadata(groupId, description, expenseDate);
+		BigDecimal normalizedTotal = MoneyPolicy.round(totalAmount);
+		List<ExpenseSplit> splits = percentageSplitCalculator.calculate(
+				normalizedTotal,
+				paidByUserId,
+				allocations
+		);
+		return saveExpenseWithSplits(groupId, description, normalizedTotal, SplitType.PERCENTAGE, paidByUserId, expenseDate, splits);
 	}
 
 	@Transactional(readOnly = true)
@@ -79,5 +108,35 @@ public class ExpenseService {
 		Objects.requireNonNull(expenseId, "Expense ID must not be null");
 		return expenseRepository.findById(expenseId)
 				.orElseThrow(() -> new ExpenseNotFoundException(expenseId));
+	}
+
+	private void validateExpenseMetadata(UUID groupId, String description, LocalDate expenseDate) {
+		Objects.requireNonNull(groupId, "Group ID must not be null");
+		Objects.requireNonNull(expenseDate, "Expense date must not be null");
+		if (description == null || description.isBlank()) {
+			throw new IllegalArgumentException("Expense description must not be blank");
+		}
+	}
+
+	private Expense saveExpenseWithSplits(
+			UUID groupId,
+			String description,
+			BigDecimal normalizedTotal,
+			SplitType splitType,
+			UUID paidByUserId,
+			LocalDate expenseDate,
+			List<ExpenseSplit> splits) {
+		Expense expense = new Expense(
+				groupId,
+				description.trim(),
+				normalizedTotal,
+				splitType,
+				paidByUserId,
+				expenseDate
+		);
+		for (ExpenseSplit split : splits) {
+			expense.addSplit(split);
+		}
+		return expenseRepository.save(expense);
 	}
 }
