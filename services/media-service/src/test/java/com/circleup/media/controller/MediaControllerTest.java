@@ -251,6 +251,119 @@ class MediaControllerTest {
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 	}
 
+	@Test
+	void getMediaItemByIdAllowsMemberForUngroupedAndGroupMembersAlbumWithoutStorageDetails() throws Exception {
+		UUID otherMember = UUID.randomUUID();
+		Album sharedAlbum = saveAlbum(groupId, otherMember, "Shared", AlbumVisibility.GROUP_MEMBERS);
+		Media ungrouped = saveMedia(null, groupId, otherMember, "ungrouped.jpg", Instant.now());
+		Media inShared = saveMedia(sharedAlbum, groupId, otherMember, "shared.jpg", Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/items/{mediaId}", ungrouped.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(ungrouped.getId().toString()))
+				.andExpect(jsonPath("$.albumId").doesNotExist())
+				.andExpect(jsonPath("$.originalFilename").value("ungrouped.jpg"))
+				.andExpect(jsonPath("$.storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.storageKey").doesNotExist());
+
+		mockMvc.perform(get("/api/media/items/{mediaId}", inShared.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(inShared.getId().toString()))
+				.andExpect(jsonPath("$.albumId").value(sharedAlbum.getId().toString()))
+				.andExpect(jsonPath("$.originalFilename").value("shared.jpg"))
+				.andExpect(jsonPath("$.storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.storageKey").doesNotExist());
+	}
+
+	@Test
+	void getMediaItemByIdEnforcesPrivateAlbumRulesForUploaderAlbumCreatorOrdinaryMemberAndRoleAdmin()
+			throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		UUID uploaderId = UUID.randomUUID();
+		UUID ordinaryMemberId = UUID.randomUUID();
+
+		Album privateAlbum = saveAlbum(groupId, creatorId, "Private Album", AlbumVisibility.PRIVATE);
+		Media privateMedia = saveMedia(privateAlbum, groupId, uploaderId, "secret.jpg", Instant.now());
+
+		// Uploader can retrieve
+		when(groupMembershipClient.isGroupMember(groupId, uploaderId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/items/{mediaId}", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(uploaderId, List.of("ROLE_USER"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(privateMedia.getId().toString()));
+
+		// Album creator can retrieve
+		when(groupMembershipClient.isGroupMember(groupId, creatorId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/items/{mediaId}", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(creatorId, List.of("ROLE_USER"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(privateMedia.getId().toString()));
+
+		// Ordinary member is denied (403)
+		when(groupMembershipClient.isGroupMember(groupId, ordinaryMemberId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/items/{mediaId}", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(ordinaryMemberId, List.of("ROLE_USER"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Verified ROLE_ADMIN can retrieve
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/items/{mediaId}", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(privateMedia.getId().toString()));
+
+		// Non-member ROLE_ADMIN is denied (403)
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(get("/api/media/items/{mediaId}", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
+	void getMediaItemByIdHandlesNonMemberUnavailableUnknownInvalidUuidAndUnauthenticated() throws Exception {
+		Media media = saveMedia(null, groupId, userId, "photo.jpg", Instant.now());
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(get("/api/media/items/{mediaId}", media.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(get("/api/media/items/{mediaId}", media.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		mockMvc.perform(get("/api/media/items/{mediaId}", UUID.randomUUID())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+		mockMvc.perform(get("/api/media/items/{mediaId}", "not-a-uuid")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
+
+		mockMvc.perform(get("/api/media/items/{mediaId}", media.getId()))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
 	private Album saveAlbum(UUID targetGroupId, UUID createdBy, String title, AlbumVisibility visibility) {
 		Album album = new Album();
 		album.setGroupId(targetGroupId);

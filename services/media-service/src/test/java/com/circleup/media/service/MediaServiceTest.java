@@ -4,8 +4,10 @@ import com.circleup.media.client.GroupMembershipClient;
 import com.circleup.media.client.GroupMembershipUnavailableException;
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PagedResponse;
+import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.entity.MediaType;
 import com.circleup.media.entity.UploadStatus;
+import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,7 @@ import org.springframework.data.domain.PageRequest;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -93,5 +96,45 @@ class MediaServiceTest {
 				.thenThrow(new GroupMembershipUnavailableException("Unavailable"));
 		assertThrows(GroupMembershipUnavailableException.class,
 				() -> mediaService.listGroupMedia(groupId, userId, false, 0, 20));
+	}
+
+	@Test
+	void getMediaItemByIdThrowsNotFoundWhenMissing() {
+		UUID mediaId = UUID.randomUUID();
+		when(mediaRepository.findMediaItemAccessById(mediaId)).thenReturn(Optional.empty());
+
+		assertThrows(ResourceNotFoundException.class, () -> mediaService.getMediaItemById(mediaId, userId, false));
+	}
+
+	@Test
+	void getMediaItemByIdAllowsAlbumCreatorForPrivateAlbum() {
+		UUID mediaId = UUID.randomUUID();
+		UUID otherUploader = UUID.randomUUID();
+		MediaItemResponse item = new MediaItemResponse(
+				mediaId, UUID.randomUUID(), groupId, otherUploader, MediaType.IMAGE,
+				"photo.jpg", "image/jpeg", 1024L, UploadStatus.READY, "Trip", Instant.now()
+		);
+		MediaItemAccessView view = new MediaItemAccessView(item, AlbumVisibility.PRIVATE, userId);
+
+		when(mediaRepository.findMediaItemAccessById(mediaId)).thenReturn(Optional.of(view));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		MediaItemResponse result = mediaService.getMediaItemById(mediaId, userId, false);
+		assertEquals(mediaId, result.id());
+	}
+
+	@Test
+	void getMediaItemByIdDeniesOtherMemberForPrivateAlbum() {
+		UUID mediaId = UUID.randomUUID();
+		MediaItemResponse item = new MediaItemResponse(
+				mediaId, UUID.randomUUID(), groupId, UUID.randomUUID(), MediaType.IMAGE,
+				"photo.jpg", "image/jpeg", 1024L, UploadStatus.READY, "Trip", Instant.now()
+		);
+		MediaItemAccessView view = new MediaItemAccessView(item, AlbumVisibility.PRIVATE, UUID.randomUUID());
+
+		when(mediaRepository.findMediaItemAccessById(mediaId)).thenReturn(Optional.of(view));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		assertThrows(GroupAccessDeniedException.class, () -> mediaService.getMediaItemById(mediaId, userId, false));
 	}
 }

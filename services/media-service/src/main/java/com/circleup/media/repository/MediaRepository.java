@@ -80,4 +80,20 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 			@Param("userId") UUID userId,
 			Pageable pageable
 	);
+
+	@Query("""
+			SELECT new com.circleup.media.repository.MediaItemAccessView(
+				new com.circleup.media.dto.MediaItemResponse(
+					m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
+					m.originalFilename, m.contentType, m.fileSizeBytes,
+					m.uploadStatus, m.caption, m.createdAt
+				),
+				a.visibility,
+				a.createdBy
+			)
+			FROM Media m
+			LEFT JOIN m.album a
+			WHERE m.id = :mediaId
+			""")
+	Optional<MediaItemAccessView> findMediaItemAccessById(@Param("mediaId") UUID mediaId);
 }

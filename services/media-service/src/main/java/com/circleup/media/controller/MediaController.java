@@ -42,6 +42,17 @@ public class MediaController {
 		return ResponseEntity.ok(mediaService.listGroupMedia(groupId, authenticatedUserId, isAdmin, page, size));
 	}
 
+	@GetMapping("/items/{mediaId}")
+	public ResponseEntity<MediaItemResponse> getMediaItemById(
+			@PathVariable UUID mediaId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = authentication.getAuthorities().stream()
+				.anyMatch(authority -> ROLE_ADMIN.equals(authority.getAuthority()));
+		return ResponseEntity.ok(mediaService.getMediaItemById(mediaId, authenticatedUserId, isAdmin));
+	}
+
 	private UUID extractAuthenticatedUserId(Authentication authentication) {
 		if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
 			throw new InsufficientAuthenticationException("Authenticated user identity is missing.");
