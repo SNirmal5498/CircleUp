@@ -1,0 +1,301 @@
+package com.circleup.media.controller;
+
+import com.circleup.media.client.GroupMembershipClient;
+import com.circleup.media.client.GroupMembershipUnavailableException;
+import com.circleup.media.config.JwtProperties;
+import com.circleup.media.entity.Album;
+import com.circleup.media.entity.AlbumVisibility;
+import com.circleup.media.entity.Media;
+import com.circleup.media.entity.MediaType;
+import com.circleup.media.entity.UploadStatus;
+import com.circleup.media.repository.AlbumRepository;
+import com.circleup.media.repository.MediaRepository;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.hasSize;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@ActiveProfiles("test")
+class MediaControllerTest {
+
+	@Autowired
+	private WebApplicationContext context;
+
+	@Autowired
+	private JwtProperties jwtProperties;
+
+	@Autowired
+	private AlbumRepository albumRepository;
+
+	@Autowired
+	private MediaRepository mediaRepository;
+
+	@MockitoBean
+	private GroupMembershipClient groupMembershipClient;
+
+	private MockMvc mockMvc;
+	private UUID groupId;
+	private UUID userId;
+
+	@BeforeEach
+	void setUp() {
+		mockMvc = MockMvcBuilders.webAppContextSetup(context)
+				.apply(springSecurity())
+				.build();
+		mediaRepository.deleteAll();
+		albumRepository.deleteAll();
+		groupId = UUID.randomUUID();
+		userId = UUID.randomUUID();
+	}
+
+	@Test
+	void memberListsGroupMediaSuccessfullyWithoutExposingStorageDetails() throws Exception {
+		UUID otherMember = UUID.randomUUID();
+		Album sharedAlbum = saveAlbum(groupId, otherMember, "Shared", AlbumVisibility.GROUP_MEMBERS);
+
+		Media ungrouped = saveMedia(null, groupId, otherMember, "standalone.jpg",
+				Instant.parse("2026-12-17T08:00:00Z"));
+		Media inSharedAlbum = saveMedia(sharedAlbum, groupId, otherMember, "album-photo.jpg",
+				Instant.parse("2026-12-17T09:00:00Z"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(2)))
+				.andExpect(jsonPath("$.page").value(0))
+				.andExpect(jsonPath("$.size").value(20))
+				.andExpect(jsonPath("$.totalItems").value(2))
+				.andExpect(jsonPath("$.totalPages").value(1))
+				.andExpect(jsonPath("$.items[0].id").value(inSharedAlbum.getId().toString()))
+				.andExpect(jsonPath("$.items[0].albumId").value(sharedAlbum.getId().toString()))
+				.andExpect(jsonPath("$.items[0].originalFilename").value("album-photo.jpg"))
+				.andExpect(jsonPath("$.items[0].storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.items[0].storageKey").doesNotExist())
+				.andExpect(jsonPath("$.items[1].id").value(ungrouped.getId().toString()))
+				.andExpect(jsonPath("$.items[1].albumId").doesNotExist())
+				.andExpect(jsonPath("$.items[1].storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.items[1].storageKey").doesNotExist());
+	}
+
+	@Test
+	void emptyGroupReturnsEmptyPage() throws Exception {
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(0)))
+				.andExpect(jsonPath("$.totalItems").value(0))
+				.andExpect(jsonPath("$.totalPages").value(0));
+	}
+
+	@Test
+	void paginationWorksAndFiltersPrivateAlbumMediaInDatabaseBeforePaging() throws Exception {
+		UUID otherUser = UUID.randomUUID();
+		Album privateAlbum = saveAlbum(groupId, otherUser, "Other Private", AlbumVisibility.PRIVATE);
+
+		// 3 hidden private items (newest) + 3 visible ungrouped items (older)
+		saveMedia(privateAlbum, groupId, otherUser, "private-1.jpg", Instant.parse("2026-12-17T12:00:00Z"));
+		saveMedia(privateAlbum, groupId, otherUser, "private-2.jpg", Instant.parse("2026-12-17T11:50:00Z"));
+		saveMedia(privateAlbum, groupId, otherUser, "private-3.jpg", Instant.parse("2026-12-17T11:40:00Z"));
+
+		saveMedia(null, groupId, otherUser, "visible-1.jpg", Instant.parse("2026-12-17T10:00:00Z"));
+		saveMedia(null, groupId, otherUser, "visible-2.jpg", Instant.parse("2026-12-17T09:00:00Z"));
+		saveMedia(null, groupId, otherUser, "visible-3.jpg", Instant.parse("2026-12-17T08:00:00Z"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		// Page 0, size 2: must return 2 visible items (not empty due to hidden private items) and totalItems=3
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.param("page", "0")
+						.param("size", "2")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(2)))
+				.andExpect(jsonPath("$.page").value(0))
+				.andExpect(jsonPath("$.size").value(2))
+				.andExpect(jsonPath("$.totalItems").value(3))
+				.andExpect(jsonPath("$.totalPages").value(2))
+				.andExpect(jsonPath("$.items[0].originalFilename").value("visible-1.jpg"))
+				.andExpect(jsonPath("$.items[1].originalFilename").value("visible-2.jpg"));
+
+		// Page 1, size 2: returns the 3rd visible item
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.param("page", "1")
+						.param("size", "2")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(1)))
+				.andExpect(jsonPath("$.page").value(1))
+				.andExpect(jsonPath("$.totalItems").value(3))
+				.andExpect(jsonPath("$.items[0].originalFilename").value("visible-3.jpg"));
+	}
+
+	@Test
+	void privateAlbumMediaVisibleToUploaderAndVerifiedRoleAdmin() throws Exception {
+		UUID otherUser = UUID.randomUUID();
+		Album otherPrivateAlbum = saveAlbum(groupId, otherUser, "Other Private", AlbumVisibility.PRIVATE);
+		saveMedia(otherPrivateAlbum, groupId, otherUser, "other-private.jpg",
+				Instant.parse("2026-12-17T08:00:00Z"));
+		saveMedia(otherPrivateAlbum, groupId, userId, "my-upload-in-private.jpg",
+				Instant.parse("2026-12-17T09:00:00Z"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		// Ordinary member (userId) sees only their own upload, not otherUser's private item
+		String userToken = generateAccessToken(userId, List.of("ROLE_USER"));
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(1)))
+				.andExpect(jsonPath("$.totalItems").value(1))
+				.andExpect(jsonPath("$.items[0].originalFilename").value("my-upload-in-private.jpg"));
+
+		// Verified ROLE_ADMIN sees all items in the group
+		String adminToken = generateAccessToken(userId, List.of("ROLE_ADMIN"));
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(2)))
+				.andExpect(jsonPath("$.totalItems").value(2));
+	}
+
+	@Test
+	void enforcesMaxPageSizeAndRejectsInvalidPaginationParametersWith400() throws Exception {
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.param("page", "0")
+						.param("size", "100")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.size").value(100));
+
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.param("page", "-1")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("page"));
+
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.param("size", "0")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("size"));
+
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.param("size", "101")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("size"));
+	}
+
+	@Test
+	void handlesNonMember403MembershipUnavailable503AndUnauthenticated401() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.status").value(403))
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId)
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.status").value(503))
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		mockMvc.perform(get("/api/media/groups/{groupId}/items", groupId))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.status").value(401))
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
+	private Album saveAlbum(UUID targetGroupId, UUID createdBy, String title, AlbumVisibility visibility) {
+		Album album = new Album();
+		album.setGroupId(targetGroupId);
+		album.setCreatedBy(createdBy);
+		album.setTitle(title);
+		album.setVisibility(visibility);
+		return albumRepository.saveAndFlush(album);
+	}
+
+	private Media saveMedia(
+			Album album,
+			UUID targetGroupId,
+			UUID uploadedBy,
+			String filename,
+			Instant createdAt
+	) {
+		Media media = new Media();
+		media.setAlbum(album);
+		media.setGroupId(targetGroupId);
+		media.setUploadedBy(uploadedBy);
+		media.setMediaType(MediaType.IMAGE);
+		media.setOriginalFilename(filename);
+		media.setContentType("image/jpeg");
+		media.setFileSizeBytes(2048L);
+		media.setStorageBucket("circleup-media");
+		media.setStorageKey("groups/" + targetGroupId + "/" + UUID.randomUUID() + "-" + filename);
+		media.setUploadStatus(UploadStatus.READY);
+		media.setCaption("Caption for " + filename);
+		media.setCreatedAt(createdAt);
+		media.setUpdatedAt(createdAt);
+		return mediaRepository.saveAndFlush(media);
+	}
+
+	private String generateAccessToken(UUID subject, List<String> roles) {
+		Instant now = Instant.now();
+		SecretKey key = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
+		return Jwts.builder()
+				.id(UUID.randomUUID().toString())
+				.issuer(jwtProperties.getIssuer())
+				.subject(subject.toString())
+				.claim("tokenType", "ACCESS")
+				.claim("roles", roles)
+				.issuedAt(Date.from(now))
+				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+	}
+}

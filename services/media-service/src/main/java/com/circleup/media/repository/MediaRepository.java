@@ -1,7 +1,12 @@
 package com.circleup.media.repository;
 
+import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.entity.Media;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -18,4 +23,61 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 	Optional<Media> findByIdAndGroupId(UUID id, UUID groupId);
 
 	boolean existsByAlbumId(UUID albumId);
+
+	@Query(
+			value = """
+					SELECT new com.circleup.media.dto.MediaItemResponse(
+						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
+						m.originalFilename, m.contentType, m.fileSizeBytes,
+						m.uploadStatus, m.caption, m.createdAt
+					)
+					FROM Media m
+					LEFT JOIN m.album a
+					WHERE m.groupId = :groupId
+					ORDER BY m.createdAt DESC
+					""",
+			countQuery = """
+					SELECT COUNT(m)
+					FROM Media m
+					WHERE m.groupId = :groupId
+					"""
+	)
+	Page<MediaItemResponse> findAllMediaByGroupId(@Param("groupId") UUID groupId, Pageable pageable);
+
+	@Query(
+			value = """
+					SELECT new com.circleup.media.dto.MediaItemResponse(
+						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
+						m.originalFilename, m.contentType, m.fileSizeBytes,
+						m.uploadStatus, m.caption, m.createdAt
+					)
+					FROM Media m
+					LEFT JOIN m.album a
+					WHERE m.groupId = :groupId
+					  AND (
+					    a IS NULL
+					    OR a.visibility = com.circleup.media.entity.AlbumVisibility.GROUP_MEMBERS
+					    OR a.createdBy = :userId
+					    OR m.uploadedBy = :userId
+					  )
+					ORDER BY m.createdAt DESC
+					""",
+			countQuery = """
+					SELECT COUNT(m)
+					FROM Media m
+					LEFT JOIN m.album a
+					WHERE m.groupId = :groupId
+					  AND (
+					    a IS NULL
+					    OR a.visibility = com.circleup.media.entity.AlbumVisibility.GROUP_MEMBERS
+					    OR a.createdBy = :userId
+					    OR m.uploadedBy = :userId
+					  )
+					"""
+	)
+	Page<MediaItemResponse> findVisibleMediaForMember(
+			@Param("groupId") UUID groupId,
+			@Param("userId") UUID userId,
+			Pageable pageable
+	);
 }
