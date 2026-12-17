@@ -6,10 +6,13 @@ import com.circleup.media.config.JwtProperties;
 import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.entity.Media;
-import com.circleup.media.entity.MediaType;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaRepository;
+import com.circleup.media.storage.MediaStorageClient;
+import com.circleup.media.storage.MediaStorageUnavailableException;
+import com.circleup.media.storage.PresignedUploadUrl;
+import com.circleup.media.storage.StoredObjectMetadata;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -29,12 +33,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -56,6 +67,9 @@ class MediaControllerTest {
 
 	@MockitoBean
 	private GroupMembershipClient groupMembershipClient;
+
+	@MockitoBean
+	private MediaStorageClient mediaStorageClient;
 
 	private MockMvc mockMvc;
 	private UUID groupId;
@@ -364,6 +378,383 @@ class MediaControllerTest {
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 	}
 
+	@Test
+	void getMediaItemRestEndpointWorksAlongsideItemsEndpoint() throws Exception {
+		Media media = saveMedia(null, groupId, userId, "rest-photo.jpg", Instant.now());
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/media/{mediaId}", media.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(media.getId().toString()))
+				.andExpect(jsonPath("$.originalFilename").value("rest-photo.jpg"))
+				.andExpect(jsonPath("$.storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.storageKey").doesNotExist());
+	}
+
+	@Test
+	void initiateUploadGeneratesPresignedUrlAndPendingRecordForValidImage() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", AlbumVisibility.GROUP_MEMBERS);
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		Instant expiresAt = Instant.parse("2026-12-17T16:00:00Z");
+		when(mediaStorageClient.generatePresignedPutUrl(any(), eq("image/jpeg"), any()))
+				.thenReturn(new PresignedUploadUrl("https://cdn.circleup.local/presigned-put",
+						"circleup-media", "groups/" + groupId + "/media/file.jpg", expiresAt));
+
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+		String body = """
+				{
+				  "groupId": "%s",
+				  "albumId": "%s",
+				  "originalFilename": "photo.jpg",
+				  "contentType": "image/jpeg",
+				  "fileSizeBytes": 204800,
+				  "mediaType": "IMAGE",
+				  "caption": "Sunset"
+				}
+				""".formatted(groupId, album.getId());
+
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.mediaId").isNotEmpty())
+				.andExpect(jsonPath("$.uploadUrl").value("https://cdn.circleup.local/presigned-put"))
+				.andExpect(jsonPath("$.requiredHeaders['Content-Type']").value("image/jpeg"))
+				.andExpect(jsonPath("$.uploadStatus").value("PENDING"))
+				.andExpect(jsonPath("$.storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.storageKey").doesNotExist());
+
+		List<Media> persisted = mediaRepository.findByGroupIdOrderByCreatedAtDesc(groupId);
+		assertEquals(1, persisted.size());
+		assertEquals(UploadStatus.PENDING, persisted.get(0).getUploadStatus());
+		assertEquals(userId, persisted.get(0).getUploadedBy());
+	}
+
+	@Test
+	void initiateUploadValidatesMimeSizeVideoConfigAndMembership() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		// Unsupported MIME type
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "originalFilename": "doc.pdf",
+								  "contentType": "application/pdf",
+								  "fileSizeBytes": 1024,
+								  "mediaType": "IMAGE"
+								}
+								""".formatted(groupId)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		// Image exceeding 10 MB default
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "originalFilename": "huge.jpg",
+								  "contentType": "image/jpeg",
+								  "fileSizeBytes": 10485761,
+								  "mediaType": "IMAGE"
+								}
+								""".formatted(groupId)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		// Non-positive file size
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "originalFilename": "empty.jpg",
+								  "contentType": "image/jpeg",
+								  "fileSizeBytes": 0,
+								  "mediaType": "IMAGE"
+								}
+								""".formatted(groupId)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		// Missing video configuration rejects VIDEO safely
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "originalFilename": "clip.mp4",
+								  "contentType": "video/mp4",
+								  "fileSizeBytes": 1024,
+								  "mediaType": "VIDEO"
+								}
+								""".formatted(groupId)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		// Non-member (403) and unavailable (503)
+		String validImageBody = """
+				{
+				  "groupId": "%s",
+				  "originalFilename": "photo.jpg",
+				  "contentType": "image/jpeg",
+				  "fileSizeBytes": 1024,
+				  "mediaType": "IMAGE"
+				}
+				""".formatted(groupId);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(validImageBody))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(validImageBody))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+	}
+
+	@Test
+	void initiateUploadValidatesAlbumOwnershipAndCleansUpOnStorageFailure() throws Exception {
+		UUID otherGroup = UUID.randomUUID();
+		UUID otherUser = UUID.randomUUID();
+		Album otherGroupAlbum = saveAlbum(otherGroup, userId, "Other Group", AlbumVisibility.GROUP_MEMBERS);
+		Album privateAlbum = saveAlbum(groupId, otherUser, "Private", AlbumVisibility.PRIVATE);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		// Unknown album (404)
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "albumId": "%s",
+								  "originalFilename": "photo.jpg",
+								  "contentType": "image/jpeg",
+								  "fileSizeBytes": 1024,
+								  "mediaType": "IMAGE"
+								}
+								""".formatted(groupId, UUID.randomUUID())))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+		// Album belonging to another group (400)
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "albumId": "%s",
+								  "originalFilename": "photo.jpg",
+								  "contentType": "image/jpeg",
+								  "fileSizeBytes": 1024,
+								  "mediaType": "IMAGE"
+								}
+								""".formatted(groupId, otherGroupAlbum.getId())))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		// Unauthorized private album upload (403)
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "albumId": "%s",
+								  "originalFilename": "photo.jpg",
+								  "contentType": "image/jpeg",
+								  "fileSizeBytes": 1024,
+								  "mediaType": "IMAGE"
+								}
+								""".formatted(groupId, privateAlbum.getId())))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Storage failure returns 503 and leaves no PENDING record
+		when(mediaStorageClient.generatePresignedPutUrl(any(), any(), any()))
+				.thenThrow(new MediaStorageUnavailableException("MinIO unavailable"));
+		mockMvc.perform(post("/api/media/upload-url")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "groupId": "%s",
+								  "originalFilename": "photo.jpg",
+								  "contentType": "image/jpeg",
+								  "fileSizeBytes": 1024,
+								  "mediaType": "IMAGE"
+								}
+								""".formatted(groupId)))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("MEDIA_STORAGE_UNAVAILABLE"));
+
+		assertTrue(mediaRepository.findByGroupIdOrderByCreatedAtDesc(groupId).isEmpty());
+	}
+
+	@Test
+	void completeUploadTransitionsPendingToReadyAndRejectsRepeatedCompletion() throws Exception {
+		Media pending = saveMediaWithStatus(null, groupId, userId, "photo.jpg",
+				UploadStatus.PENDING, Instant.now());
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaStorageClient.getObjectMetadata(pending.getStorageKey()))
+				.thenReturn(Optional.of(new StoredObjectMetadata("circleup-media",
+						pending.getStorageKey(), 2048L, "image/jpeg")));
+
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+		String body = """
+				{ "mediaId": "%s" }
+				""".formatted(pending.getId());
+
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(pending.getId().toString()))
+				.andExpect(jsonPath("$.uploadStatus").value("READY"))
+				.andExpect(jsonPath("$.storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.storageKey").doesNotExist());
+
+		assertEquals(UploadStatus.READY, mediaRepository.findById(pending.getId()).orElseThrow().getUploadStatus());
+
+		// Repeated completion returns 409
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("CONFLICT"));
+	}
+
+	@Test
+	void completeUploadRejectsMissingObjectMismatchesWrongUserAndStorageFailuresWithoutMarkingReady()
+			throws Exception {
+		Media pending = saveMediaWithStatus(null, groupId, userId, "photo.jpg",
+				UploadStatus.PENDING, Instant.now());
+		String uploaderToken = generateAccessToken(userId, List.of("ROLE_USER"));
+		String otherUserToken = generateAccessToken(UUID.randomUUID(), List.of("ROLE_USER"));
+		String body = """
+				{ "mediaId": "%s" }
+				""".formatted(pending.getId());
+
+		// Another user cannot complete (403)
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + otherUserToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Non-member cannot complete (403)
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + uploaderToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Membership unavailable (503)
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + uploaderToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		doReturn(true).when(groupMembershipClient).isGroupMember(groupId, userId);
+		when(mediaStorageClient.getObjectMetadata(pending.getStorageKey())).thenReturn(Optional.empty());
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + uploaderToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("CONFLICT"));
+
+		// Size mismatch (400)
+		when(mediaStorageClient.getObjectMetadata(pending.getStorageKey()))
+				.thenReturn(Optional.of(new StoredObjectMetadata("circleup-media",
+						pending.getStorageKey(), 9999L, "image/jpeg")));
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + uploaderToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		// Content-Type mismatch (400)
+		when(mediaStorageClient.getObjectMetadata(pending.getStorageKey()))
+				.thenReturn(Optional.of(new StoredObjectMetadata("circleup-media",
+						pending.getStorageKey(), 2048L, "image/png")));
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + uploaderToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		// MinIO connection failure (503)
+		when(mediaStorageClient.getObjectMetadata(pending.getStorageKey()))
+				.thenThrow(new MediaStorageUnavailableException("MinIO unavailable"));
+		mockMvc.perform(post("/api/media/complete")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + uploaderToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("MEDIA_STORAGE_UNAVAILABLE"));
+
+		// Ensure failed verification never produces READY status
+		assertEquals(UploadStatus.PENDING, mediaRepository.findById(pending.getId()).orElseThrow().getUploadStatus());
+	}
+
+	private Media saveMediaWithStatus(
+			Album album,
+			UUID targetGroupId,
+			UUID uploadedBy,
+			String filename,
+			UploadStatus status,
+			Instant createdAt
+	) {
+		Media media = new Media();
+		media.setAlbum(album);
+		media.setGroupId(targetGroupId);
+		media.setUploadedBy(uploadedBy);
+		media.setMediaType(com.circleup.media.entity.MediaType.IMAGE);
+		media.setOriginalFilename(filename);
+		media.setContentType("image/jpeg");
+		media.setFileSizeBytes(2048L);
+		media.setStorageBucket("circleup-media");
+		media.setStorageKey("groups/" + targetGroupId + "/" + UUID.randomUUID() + "-" + filename);
+		media.setUploadStatus(status);
+		media.setCaption("Caption for " + filename);
+		media.setCreatedAt(createdAt);
+		media.setUpdatedAt(createdAt);
+		return mediaRepository.saveAndFlush(media);
+	}
+
 	private Album saveAlbum(UUID targetGroupId, UUID createdBy, String title, AlbumVisibility visibility) {
 		Album album = new Album();
 		album.setGroupId(targetGroupId);
@@ -384,7 +775,7 @@ class MediaControllerTest {
 		media.setAlbum(album);
 		media.setGroupId(targetGroupId);
 		media.setUploadedBy(uploadedBy);
-		media.setMediaType(MediaType.IMAGE);
+		media.setMediaType(com.circleup.media.entity.MediaType.IMAGE);
 		media.setOriginalFilename(filename);
 		media.setContentType("image/jpeg");
 		media.setFileSizeBytes(2048L);

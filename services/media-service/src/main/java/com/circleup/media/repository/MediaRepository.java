@@ -2,9 +2,11 @@ package com.circleup.media.repository;
 
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.entity.Media;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -96,4 +98,8 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 			WHERE m.id = :mediaId
 			""")
 	Optional<MediaItemAccessView> findMediaItemAccessById(@Param("mediaId") UUID mediaId);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("SELECT m FROM Media m WHERE m.id = :mediaId")
+	Optional<Media> findByIdForUpdate(@Param("mediaId") UUID mediaId);
 }

@@ -7,6 +7,7 @@ import com.circleup.media.service.GroupAccessDeniedException;
 import com.circleup.media.service.InvalidRequestException;
 import com.circleup.media.service.ResourceConflictException;
 import com.circleup.media.service.ResourceNotFoundException;
+import com.circleup.media.storage.MediaStorageUnavailableException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -169,6 +170,20 @@ public class GlobalExceptionHandler {
 		return buildResponse(
 				HttpStatus.SERVICE_UNAVAILABLE,
 				"GROUP_MEMBERSHIP_UNAVAILABLE",
+				ex.getMessage(),
+				request,
+				Collections.emptyList()
+		);
+	}
+
+	@ExceptionHandler(MediaStorageUnavailableException.class)
+	public ResponseEntity<ApiErrorResponse> handleStorageUnavailable(
+			MediaStorageUnavailableException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.SERVICE_UNAVAILABLE,
+				"MEDIA_STORAGE_UNAVAILABLE",
 				ex.getMessage(),
 				request,
 				Collections.emptyList()

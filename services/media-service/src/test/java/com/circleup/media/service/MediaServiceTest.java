@@ -2,13 +2,25 @@ package com.circleup.media.service;
 
 import com.circleup.media.client.GroupMembershipClient;
 import com.circleup.media.client.GroupMembershipUnavailableException;
+import com.circleup.media.config.MediaUploadProperties;
+import com.circleup.media.config.MediaUploadProperties.MediaTypeUploadRule;
+import com.circleup.media.config.MinioProperties;
+import com.circleup.media.dto.CompleteUploadRequest;
+import com.circleup.media.dto.CreateUploadUrlRequest;
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PagedResponse;
+import com.circleup.media.dto.UploadUrlResponse;
 import com.circleup.media.entity.AlbumVisibility;
+import com.circleup.media.entity.Media;
 import com.circleup.media.entity.MediaType;
 import com.circleup.media.entity.UploadStatus;
+import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
+import com.circleup.media.storage.MediaStorageClient;
+import com.circleup.media.storage.MediaStorageUnavailableException;
+import com.circleup.media.storage.PresignedUploadUrl;
+import com.circleup.media.storage.StoredObjectMetadata;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,6 +29,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -24,6 +37,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -37,17 +51,106 @@ class MediaServiceTest {
 	private MediaRepository mediaRepository;
 
 	@Mock
+	private AlbumRepository albumRepository;
+
+	@Mock
 	private GroupMembershipClient groupMembershipClient;
 
+	@Mock
+	private MediaStorageClient mediaStorageClient;
+
+	private MediaUploadProperties uploadProperties;
+	private MinioProperties minioProperties;
 	private MediaService mediaService;
 	private UUID groupId;
 	private UUID userId;
 
 	@BeforeEach
 	void setUp() {
-		mediaService = new MediaService(mediaRepository, groupMembershipClient);
+		uploadProperties = new MediaUploadProperties();
+		minioProperties = new MinioProperties();
+		minioProperties.setBucket("circleup-media");
+		minioProperties.setPresignedUrlExpiry(Duration.ofMinutes(15));
+
+		mediaService = new MediaService(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				new MediaUploadValidator(uploadProperties),
+				minioProperties
+		);
 		groupId = UUID.randomUUID();
 		userId = UUID.randomUUID();
+	}
+
+	@Test
+	void initiatesVideoUploadWhenVideoConfigurationIsPresent() {
+		uploadProperties.setVideo(new MediaTypeUploadRule(List.of("video/mp4"), 50L * 1024 * 1024));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.saveAndFlush(any(Media.class))).thenAnswer(invocation -> {
+			Media saved = invocation.getArgument(0);
+			saved.setId(UUID.randomUUID());
+			return saved;
+		});
+		Instant expiresAt = Instant.now().plus(Duration.ofMinutes(15));
+		when(mediaStorageClient.generatePresignedPutUrl(any(), eq("video/mp4"), eq(Duration.ofMinutes(15))))
+				.thenReturn(new PresignedUploadUrl("https://cdn.circleup.local/upload", "circleup-media", "k", expiresAt));
+
+		CreateUploadUrlRequest request = new CreateUploadUrlRequest(
+				groupId, null, "../trip/clip.mp4", "VIDEO/MP4", 1024L * 1024, MediaType.VIDEO, "Trip clip"
+		);
+		UploadUrlResponse response = mediaService.initiateUpload(request, userId, false);
+
+		assertEquals("https://cdn.circleup.local/upload", response.uploadUrl());
+		assertEquals("video/mp4", response.requiredHeaders().get("Content-Type"));
+		assertEquals(UploadStatus.PENDING, response.uploadStatus());
+	}
+
+	@Test
+	void deletesPendingRecordWhenPresignedUrlGenerationFails() {
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.saveAndFlush(any(Media.class))).thenAnswer(invocation -> {
+			Media saved = invocation.getArgument(0);
+			saved.setId(UUID.randomUUID());
+			return saved;
+		});
+		when(mediaStorageClient.generatePresignedPutUrl(any(), any(), any()))
+				.thenThrow(new MediaStorageUnavailableException("Storage offline"));
+
+		CreateUploadUrlRequest request = new CreateUploadUrlRequest(
+				groupId, null, "photo.jpg", "image/jpeg", 2048L, MediaType.IMAGE, null
+		);
+
+		assertThrows(MediaStorageUnavailableException.class, () -> mediaService.initiateUpload(request, userId, false));
+		verify(mediaRepository).delete(any(Media.class));
+	}
+
+	@Test
+	void completesPendingUploadWhenStorageMetadataMatches() {
+		UUID mediaId = UUID.randomUUID();
+		Media pending = new Media();
+		pending.setId(mediaId);
+		pending.setGroupId(groupId);
+		pending.setUploadedBy(userId);
+		pending.setMediaType(MediaType.IMAGE);
+		pending.setOriginalFilename("photo.jpg");
+		pending.setContentType("image/jpeg");
+		pending.setFileSizeBytes(2048L);
+		pending.setStorageBucket("circleup-media");
+		pending.setStorageKey("groups/" + groupId + "/media/key.jpg");
+		pending.setUploadStatus(UploadStatus.PENDING);
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(pending));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaStorageClient.getObjectMetadata(pending.getStorageKey()))
+				.thenReturn(Optional.of(new StoredObjectMetadata("circleup-media", pending.getStorageKey(), 2048L, "image/jpeg")));
+		when(mediaRepository.saveAndFlush(any(Media.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+		MediaItemResponse response = mediaService.completeUpload(new CompleteUploadRequest(mediaId), userId);
+
+		assertEquals(UploadStatus.READY, response.uploadStatus());
+		assertEquals(mediaId, response.id());
 	}
 
 	@Test
@@ -121,6 +224,7 @@ class MediaServiceTest {
 
 		MediaItemResponse result = mediaService.getMediaItemById(mediaId, userId, false);
 		assertEquals(mediaId, result.id());
+		assertTrue(result.albumId() != null);
 	}
 
 	@Test

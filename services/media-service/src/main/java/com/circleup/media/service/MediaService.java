@@ -1,12 +1,23 @@
 package com.circleup.media.service;
 
 import com.circleup.media.client.GroupMembershipClient;
+import com.circleup.media.config.MinioProperties;
+import com.circleup.media.dto.CompleteUploadRequest;
+import com.circleup.media.dto.CreateUploadUrlRequest;
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PagedResponse;
+import com.circleup.media.dto.UploadUrlResponse;
+import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
+import com.circleup.media.entity.Media;
+import com.circleup.media.entity.UploadStatus;
+import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
 import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
+import com.circleup.media.storage.MediaStorageClient;
+import com.circleup.media.storage.PresignedUploadUrl;
+import com.circleup.media.storage.StoredObjectMetadata;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -15,11 +26,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Application service for media item queries and operations.
+ * Application service for media item queries and upload lifecycle operations.
  */
 @Service
 public class MediaService {
@@ -27,11 +39,128 @@ public class MediaService {
 	public static final int MAX_PAGE_SIZE = 100;
 
 	private final MediaRepository mediaRepository;
+	private final AlbumRepository albumRepository;
 	private final GroupMembershipClient groupMembershipClient;
+	private final MediaStorageClient mediaStorageClient;
+	private final MediaUploadValidator uploadValidator;
+	private final MinioProperties minioProperties;
 
-	public MediaService(MediaRepository mediaRepository, GroupMembershipClient groupMembershipClient) {
+	public MediaService(
+			MediaRepository mediaRepository,
+			AlbumRepository albumRepository,
+			GroupMembershipClient groupMembershipClient,
+			MediaStorageClient mediaStorageClient,
+			MediaUploadValidator uploadValidator,
+			MinioProperties minioProperties
+	) {
 		this.mediaRepository = mediaRepository;
+		this.albumRepository = albumRepository;
 		this.groupMembershipClient = groupMembershipClient;
+		this.mediaStorageClient = mediaStorageClient;
+		this.uploadValidator = uploadValidator;
+		this.minioProperties = minioProperties;
+	}
+
+	/**
+	 * Initiates a presigned upload by validating metadata/permissions, persisting a PENDING record,
+	 * and generating a presigned PUT URL. Cleans up the PENDING record if URL generation fails.
+	 */
+	@Transactional
+	public UploadUrlResponse initiateUpload(
+			CreateUploadUrlRequest request,
+			UUID authenticatedUserId,
+			boolean isAdmin
+	) {
+		Objects.requireNonNull(request, "request must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		String normalizedContentType = uploadValidator.validateAndNormalize(
+				request.mediaType(),
+				request.contentType(),
+				request.fileSizeBytes()
+		);
+
+		if (!groupMembershipClient.isGroupMember(request.groupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		Album targetAlbum = resolveAndAuthorizeAlbum(request.albumId(), request.groupId(), authenticatedUserId, isAdmin);
+		String sanitizedFilename = sanitizeFilename(request.originalFilename());
+		String storageKey = buildStorageKey(request.groupId(), sanitizedFilename);
+
+		Media media = new Media();
+		media.setAlbum(targetAlbum);
+		media.setGroupId(request.groupId());
+		media.setUploadedBy(authenticatedUserId);
+		media.setMediaType(request.mediaType());
+		media.setOriginalFilename(sanitizedFilename);
+		media.setContentType(normalizedContentType);
+		media.setFileSizeBytes(request.fileSizeBytes());
+		media.setStorageBucket(minioProperties.getBucket());
+		media.setStorageKey(storageKey);
+		media.setUploadStatus(UploadStatus.PENDING);
+		media.setCaption(request.caption());
+
+		Media saved = mediaRepository.saveAndFlush(media);
+
+		PresignedUploadUrl presigned;
+		try {
+			presigned = mediaStorageClient.generatePresignedPutUrl(
+					storageKey,
+					normalizedContentType,
+					minioProperties.getPresignedUrlExpiry()
+			);
+		} catch (RuntimeException ex) {
+			mediaRepository.delete(saved);
+			mediaRepository.flush();
+			throw ex;
+		}
+
+		return new UploadUrlResponse(
+				saved.getId(),
+				presigned.url(),
+				Map.of("Content-Type", normalizedContentType),
+				presigned.expiresAt(),
+				saved.getUploadStatus()
+		);
+	}
+
+	/**
+	 * Completes a pending upload after verifying uploader identity, group membership,
+	 * object existence in MinIO, and actual object metadata consistency.
+	 */
+	@Transactional
+	public MediaItemResponse completeUpload(CompleteUploadRequest request, UUID authenticatedUserId) {
+		Objects.requireNonNull(request, "request must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		Media media = mediaRepository.findByIdForUpdate(request.mediaId())
+				.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
+
+		if (!authenticatedUserId.equals(media.getUploadedBy())) {
+			throw new GroupAccessDeniedException("Only the original uploader can complete this upload.");
+		}
+
+		if (!groupMembershipClient.isGroupMember(media.getGroupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		if (media.getUploadStatus() != UploadStatus.PENDING) {
+			throw new ResourceConflictException(
+					"Media upload cannot be completed from status " + media.getUploadStatus() + "."
+			);
+		}
+
+		StoredObjectMetadata objectMetadata = mediaStorageClient.getObjectMetadata(media.getStorageKey())
+				.orElseThrow(() -> new ResourceConflictException(
+						"Uploaded object does not exist in storage."
+				));
+
+		verifyUploadedObjectMetadata(media, objectMetadata);
+
+		media.setUploadStatus(UploadStatus.READY);
+		Media saved = mediaRepository.saveAndFlush(media);
+		return toMediaItemResponse(saved);
 	}
 
 	/**
@@ -87,6 +216,83 @@ public class MediaService {
 		}
 
 		return item;
+	}
+
+	private Album resolveAndAuthorizeAlbum(UUID albumId, UUID groupId, UUID userId, boolean isAdmin) {
+		if (albumId == null) {
+			return null;
+		}
+		Album album = albumRepository.findById(albumId)
+				.orElseThrow(() -> new ResourceNotFoundException("Album not found."));
+
+		if (!groupId.equals(album.getGroupId())) {
+			throw new InvalidRequestException(
+					"Album does not belong to the requested group.",
+					List.of(new ApiErrorDetail("albumId", "Album does not belong to the requested group"))
+			);
+		}
+
+		if (album.getVisibility() == AlbumVisibility.PRIVATE
+				&& !isAdmin
+				&& !userId.equals(album.getCreatedBy())) {
+			throw new GroupAccessDeniedException("You do not have permission to upload into this private album.");
+		}
+
+		return album;
+	}
+
+	private void verifyUploadedObjectMetadata(Media media, StoredObjectMetadata actual) {
+		List<ApiErrorDetail> mismatches = new ArrayList<>();
+
+		if (!Objects.equals(media.getFileSizeBytes(), actual.sizeBytes())) {
+			mismatches.add(new ApiErrorDetail("fileSizeBytes",
+					"Uploaded object size does not match initiated fileSizeBytes"));
+		}
+
+		String expectedType = uploadValidator.normalizeContentType(media.getContentType());
+		String actualType = uploadValidator.normalizeContentType(actual.contentType());
+		if (!expectedType.equals(actualType)) {
+			mismatches.add(new ApiErrorDetail("contentType",
+					"Uploaded object Content-Type does not match initiated contentType"));
+		}
+
+		if (!mismatches.isEmpty()) {
+			throw new InvalidRequestException("Uploaded object metadata mismatch.", mismatches);
+		}
+
+		uploadValidator.validateAndNormalize(media.getMediaType(), actual.contentType(), actual.sizeBytes());
+	}
+
+	private String sanitizeFilename(String originalFilename) {
+		String normalized = originalFilename.replace('\\', '/');
+		int lastSlash = normalized.lastIndexOf('/');
+		String baseName = lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
+		String cleaned = baseName.replaceAll("[^A-Za-z0-9._-]", "_");
+		if (cleaned.isBlank() || ".".equals(cleaned) || "..".equals(cleaned)) {
+			cleaned = "upload.bin";
+		}
+		return cleaned.length() > 255 ? cleaned.substring(0, 255) : cleaned;
+	}
+
+	private String buildStorageKey(UUID groupId, String sanitizedFilename) {
+		return "groups/" + groupId + "/media/" + UUID.randomUUID() + "-" + sanitizedFilename;
+	}
+
+	private MediaItemResponse toMediaItemResponse(Media media) {
+		UUID albumId = media.getAlbum() != null ? media.getAlbum().getId() : null;
+		return new MediaItemResponse(
+				media.getId(),
+				albumId,
+				media.getGroupId(),
+				media.getUploadedBy(),
+				media.getMediaType(),
+				media.getOriginalFilename(),
+				media.getContentType(),
+				media.getFileSizeBytes(),
+				media.getUploadStatus(),
+				media.getCaption(),
+				media.getCreatedAt()
+		);
 	}
 
 	private void validatePagination(int page, int size) {

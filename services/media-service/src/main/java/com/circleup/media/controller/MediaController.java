@@ -1,13 +1,20 @@
 package com.circleup.media.controller;
 
+import com.circleup.media.dto.CompleteUploadRequest;
+import com.circleup.media.dto.CreateUploadUrlRequest;
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PagedResponse;
+import com.circleup.media.dto.UploadUrlResponse;
 import com.circleup.media.service.MediaService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * REST endpoints for listing and managing media items.
+ * REST endpoints for listing, retrieving, and uploading media items.
  */
 @RestController
 @RequestMapping("/api/media")
@@ -29,6 +36,26 @@ public class MediaController {
 		this.mediaService = mediaService;
 	}
 
+	@PostMapping("/upload-url")
+	public ResponseEntity<UploadUrlResponse> initiateUpload(
+			@Valid @RequestBody CreateUploadUrlRequest request,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		return ResponseEntity.status(HttpStatus.CREATED)
+				.body(mediaService.initiateUpload(request, authenticatedUserId, isAdmin));
+	}
+
+	@PostMapping("/complete")
+	public ResponseEntity<MediaItemResponse> completeUpload(
+			@Valid @RequestBody CompleteUploadRequest request,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		return ResponseEntity.ok(mediaService.completeUpload(request, authenticatedUserId));
+	}
+
 	@GetMapping("/groups/{groupId}/items")
 	public ResponseEntity<PagedResponse<MediaItemResponse>> listGroupMedia(
 			@PathVariable UUID groupId,
@@ -37,9 +64,18 @@ public class MediaController {
 			Authentication authentication
 	) {
 		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
-		boolean isAdmin = authentication.getAuthorities().stream()
-				.anyMatch(authority -> ROLE_ADMIN.equals(authority.getAuthority()));
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
 		return ResponseEntity.ok(mediaService.listGroupMedia(groupId, authenticatedUserId, isAdmin, page, size));
+	}
+
+	@GetMapping("/{mediaId}")
+	public ResponseEntity<MediaItemResponse> getMediaItem(
+			@PathVariable UUID mediaId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		return ResponseEntity.ok(mediaService.getMediaItemById(mediaId, authenticatedUserId, isAdmin));
 	}
 
 	@GetMapping("/items/{mediaId}")
@@ -48,9 +84,13 @@ public class MediaController {
 			Authentication authentication
 	) {
 		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
-		boolean isAdmin = authentication.getAuthorities().stream()
-				.anyMatch(authority -> ROLE_ADMIN.equals(authority.getAuthority()));
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
 		return ResponseEntity.ok(mediaService.getMediaItemById(mediaId, authenticatedUserId, isAdmin));
+	}
+
+	private boolean hasRole(Authentication authentication, String role) {
+		return authentication.getAuthorities().stream()
+				.anyMatch(authority -> role.equals(authority.getAuthority()));
 	}
 
 	private UUID extractAuthenticatedUserId(Authentication authentication) {
