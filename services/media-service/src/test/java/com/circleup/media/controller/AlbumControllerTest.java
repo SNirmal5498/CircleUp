@@ -1,0 +1,310 @@
+package com.circleup.media.controller;
+
+import com.circleup.media.client.GroupMembershipClient;
+import com.circleup.media.client.GroupMembershipUnavailableException;
+import com.circleup.media.config.JwtProperties;
+import com.circleup.media.entity.Album;
+import com.circleup.media.entity.AlbumVisibility;
+import com.circleup.media.repository.AlbumRepository;
+import com.circleup.media.repository.MediaRepository;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@ActiveProfiles("test")
+class AlbumControllerTest {
+
+	@Autowired
+	private WebApplicationContext context;
+
+	@Autowired
+	private JwtProperties jwtProperties;
+
+	@Autowired
+	private AlbumRepository albumRepository;
+
+	@Autowired
+	private MediaRepository mediaRepository;
+
+	@MockitoBean
+	private GroupMembershipClient groupMembershipClient;
+
+	private MockMvc mockMvc;
+	private UUID groupId;
+	private UUID userId;
+
+	@BeforeEach
+	void setUp() {
+		mockMvc = MockMvcBuilders.webAppContextSetup(context)
+				.apply(springSecurity())
+				.build();
+		mediaRepository.deleteAll();
+		albumRepository.deleteAll();
+		groupId = UUID.randomUUID();
+		userId = UUID.randomUUID();
+	}
+
+	@Test
+	void createsAlbumForAuthorizedMemberWithDefaultVisibilityAndAuthenticatedCreatedBy() throws Exception {
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "College Trip",
+				  "description": "Photos from our college trip"
+				}
+				""".formatted(groupId);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.id").isNotEmpty())
+				.andExpect(jsonPath("$.groupId").value(groupId.toString()))
+				.andExpect(jsonPath("$.createdBy").value(userId.toString()))
+				.andExpect(jsonPath("$.title").value("College Trip"))
+				.andExpect(jsonPath("$.description").value("Photos from our college trip"))
+				.andExpect(jsonPath("$.visibility").value("GROUP_MEMBERS"))
+				.andExpect(jsonPath("$.createdAt").isNotEmpty())
+				.andExpect(jsonPath("$.updatedAt").isNotEmpty());
+
+		List<Album> saved = albumRepository.findByGroupIdOrderByCreatedAtDesc(groupId);
+		assertEquals(1, saved.size());
+		assertEquals(userId, saved.get(0).getCreatedBy());
+		assertEquals(AlbumVisibility.GROUP_MEMBERS, saved.get(0).getVisibility());
+	}
+
+	@Test
+	void createsAlbumWithExplicitPrivateVisibility() throws Exception {
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "Private Notes",
+				  "visibility": "PRIVATE"
+				}
+				""".formatted(groupId);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.visibility").value("PRIVATE"));
+	}
+
+	@Test
+	void rejectsMissingGroupId() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		String body = """
+				{
+				  "title": "College Trip"
+				}
+				""";
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("groupId"));
+	}
+
+	@Test
+	void rejectsBlankTitle() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "   "
+				}
+				""".formatted(groupId);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("title"));
+	}
+
+	@Test
+	void rejectsTitleExceeding150Characters() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+		String longTitle = "a".repeat(151);
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "%s"
+				}
+				""".formatted(groupId, longTitle);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("title"));
+	}
+
+	@Test
+	void rejectsDescriptionExceeding1000Characters() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+		String longDescription = "b".repeat(1001);
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "College Trip",
+				  "description": "%s"
+				}
+				""".formatted(groupId, longDescription);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("description"));
+	}
+
+	@Test
+	void rejectsInvalidVisibility() throws Exception {
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "College Trip",
+				  "visibility": "PUBLIC_WORLD"
+				}
+				""".formatted(groupId);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.code").value("INVALID_REQUEST_BODY"));
+	}
+
+	@Test
+	void rejectsNonMemberWithForbidden403() throws Exception {
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "College Trip"
+				}
+				""".formatted(groupId);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.status").value(403))
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"))
+				.andExpect(jsonPath("$.path").value("/api/media/albums"));
+	}
+
+	@Test
+	void returns503WhenMembershipVerificationIsUnavailable() throws Exception {
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group membership verification is unavailable."));
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "College Trip"
+				}
+				""".formatted(groupId);
+
+		mockMvc.perform(post("/api/media/albums")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.status").value(503))
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"))
+				.andExpect(jsonPath("$.path").value("/api/media/albums"));
+	}
+
+	@Test
+	void rejectsMissingAuthenticationWith401() throws Exception {
+		String body = """
+				{
+				  "groupId": "%s",
+				  "title": "College Trip"
+				}
+				""".formatted(groupId);
+
+		mockMvc.perform(post("/api/media/albums")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(body))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.status").value(401))
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
+	private String generateAccessToken(UUID subject, List<String> roles) {
+		Instant now = Instant.now();
+		SecretKey key = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
+		return Jwts.builder()
+				.id(UUID.randomUUID().toString())
+				.issuer(jwtProperties.getIssuer())
+				.subject(subject.toString())
+				.claim("tokenType", "ACCESS")
+				.claim("roles", roles)
+				.issuedAt(Date.from(now))
+				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+	}
+}
