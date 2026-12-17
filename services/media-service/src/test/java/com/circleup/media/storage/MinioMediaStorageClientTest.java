@@ -8,6 +8,9 @@ import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
 import io.minio.errors.ErrorResponseException;
 import io.minio.messages.ErrorResponse;
+import okhttp3.Protocol;
+import okhttp3.Request;
+import okhttp3.Response;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -118,6 +122,85 @@ class MinioMediaStorageClientTest {
 
 		verify(internalClient).removeObject(any(RemoveObjectArgs.class));
 		verify(clientProvider, never()).getPublicClient();
+	}
+
+	@Test
+	void deleteObjectIsIdempotentWhenObjectAlreadyMissing() throws Exception {
+		ErrorResponse errorResponse = mock(ErrorResponse.class);
+		when(errorResponse.code()).thenReturn("NoSuchKey");
+		ErrorResponseException notFound = mock(ErrorResponseException.class);
+		when(notFound.errorResponse()).thenReturn(errorResponse);
+
+		when(clientProvider.getInternalClient()).thenReturn(internalClient);
+		doThrow(notFound).when(internalClient).removeObject(any(RemoveObjectArgs.class));
+
+		storageClient.deleteObject("groups/1/already-gone.jpg");
+
+		verify(internalClient).removeObject(any(RemoveObjectArgs.class));
+	}
+
+	@Test
+	void deleteObjectTreatsNoSuchObjectAndBare404AsMissingObject() throws Exception {
+		when(clientProvider.getInternalClient()).thenReturn(internalClient);
+
+		ErrorResponse noSuchObject = mock(ErrorResponse.class);
+		when(noSuchObject.code()).thenReturn("NoSuchObject");
+		ErrorResponseException noSuchObjectEx = mock(ErrorResponseException.class);
+		when(noSuchObjectEx.errorResponse()).thenReturn(noSuchObject);
+		doThrow(noSuchObjectEx).when(internalClient).removeObject(any(RemoveObjectArgs.class));
+
+		storageClient.deleteObject("groups/1/no-such-object.jpg");
+
+		Response bare404Response = new Response.Builder()
+				.request(new Request.Builder().url("http://minio:9000/test").build())
+				.protocol(Protocol.HTTP_1_1)
+				.code(404)
+				.message("Not Found")
+				.build();
+		ErrorResponseException bare404Ex = mock(ErrorResponseException.class);
+		when(bare404Ex.errorResponse()).thenReturn(null);
+		when(bare404Ex.response()).thenReturn(bare404Response);
+		doThrow(bare404Ex).when(internalClient).removeObject(any(RemoveObjectArgs.class));
+
+		storageClient.deleteObject("groups/1/bare-404.jpg");
+	}
+
+	@Test
+	void deleteObjectThrowsStorageUnavailableForNoSuchBucketUnknown404CodeAndAccessDenied() throws Exception {
+		when(clientProvider.getInternalClient()).thenReturn(internalClient);
+
+		Response http404 = new Response.Builder()
+				.request(new Request.Builder().url("http://minio:9000/test").build())
+				.protocol(Protocol.HTTP_1_1)
+				.code(404)
+				.message("Not Found")
+				.build();
+
+		ErrorResponse noSuchBucket = mock(ErrorResponse.class);
+		when(noSuchBucket.code()).thenReturn("NoSuchBucket");
+		ErrorResponseException noSuchBucketEx = mock(ErrorResponseException.class);
+		when(noSuchBucketEx.errorResponse()).thenReturn(noSuchBucket);
+		lenient().when(noSuchBucketEx.response()).thenReturn(http404);
+		doThrow(noSuchBucketEx).when(internalClient).removeObject(any(RemoveObjectArgs.class));
+		assertThrows(MediaStorageUnavailableException.class,
+				() -> storageClient.deleteObject("groups/1/photo.jpg"));
+
+		ErrorResponse unknownCode = mock(ErrorResponse.class);
+		when(unknownCode.code()).thenReturn("CustomProxyError");
+		ErrorResponseException unknown404Ex = mock(ErrorResponseException.class);
+		when(unknown404Ex.errorResponse()).thenReturn(unknownCode);
+		lenient().when(unknown404Ex.response()).thenReturn(http404);
+		doThrow(unknown404Ex).when(internalClient).removeObject(any(RemoveObjectArgs.class));
+		assertThrows(MediaStorageUnavailableException.class,
+				() -> storageClient.deleteObject("groups/1/photo.jpg"));
+
+		ErrorResponse accessDenied = mock(ErrorResponse.class);
+		when(accessDenied.code()).thenReturn("AccessDenied");
+		ErrorResponseException accessDeniedEx = mock(ErrorResponseException.class);
+		when(accessDeniedEx.errorResponse()).thenReturn(accessDenied);
+		doThrow(accessDeniedEx).when(internalClient).removeObject(any(RemoveObjectArgs.class));
+		assertThrows(MediaStorageUnavailableException.class,
+				() -> storageClient.deleteObject("groups/1/photo.jpg"));
 	}
 
 	@Test

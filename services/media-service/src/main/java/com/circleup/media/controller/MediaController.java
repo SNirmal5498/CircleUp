@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -86,6 +87,17 @@ public class MediaController {
 		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
 		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
 		return ResponseEntity.ok(mediaService.getMediaItemById(mediaId, authenticatedUserId, isAdmin));
+	}
+
+	@DeleteMapping("/{mediaId}")
+	public ResponseEntity<Void> deleteMediaItem(
+			@PathVariable UUID mediaId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		mediaService.deleteMediaItem(mediaId, authenticatedUserId, isAdmin);
+		return ResponseEntity.noContent().build();
 	}
 
 	private boolean hasRole(Authentication authentication, String role) {

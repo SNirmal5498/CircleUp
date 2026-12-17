@@ -7,8 +7,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -102,4 +104,19 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("SELECT m FROM Media m WHERE m.id = :mediaId")
 	Optional<Media> findByIdForUpdate(@Param("mediaId") UUID mediaId);
+
+	@Query("""
+			SELECT new com.circleup.media.repository.MediaDeleteView(
+				m.id, m.groupId, m.uploadedBy, a.createdBy, m.storageKey
+			)
+			FROM Media m
+			LEFT JOIN m.album a
+			WHERE m.id = :mediaId
+			""")
+	Optional<MediaDeleteView> findMediaDeleteViewById(@Param("mediaId") UUID mediaId);
+
+	@Modifying
+	@Transactional
+	@Query("DELETE FROM Media m WHERE m.id = :mediaId")
+	int deleteByMediaId(@Param("mediaId") UUID mediaId);
 }

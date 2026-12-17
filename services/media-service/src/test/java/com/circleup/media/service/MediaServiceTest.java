@@ -15,6 +15,7 @@ import com.circleup.media.entity.Media;
 import com.circleup.media.entity.MediaType;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
+import com.circleup.media.repository.MediaDeleteView;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
 import com.circleup.media.storage.MediaStorageClient;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -240,5 +242,43 @@ class MediaServiceTest {
 		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
 
 		assertThrows(GroupAccessDeniedException.class, () -> mediaService.getMediaItemById(mediaId, userId, false));
+	}
+
+	@Test
+	void deleteMediaItemDeletesObjectAndMetadataForUploader() {
+		UUID mediaId = UUID.randomUUID();
+		MediaDeleteView view = new MediaDeleteView(mediaId, groupId, userId, null, "groups/" + groupId + "/media/1.jpg");
+		when(mediaRepository.findMediaDeleteViewById(mediaId)).thenReturn(Optional.of(view));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.deleteByMediaId(mediaId)).thenReturn(1);
+
+		mediaService.deleteMediaItem(mediaId, userId, false);
+
+		verify(mediaStorageClient).deleteObject(view.storageKey());
+		verify(mediaRepository).deleteByMediaId(mediaId);
+	}
+
+	@Test
+	void deleteMediaItemPreservesMetadataWhenMinioFails() {
+		UUID mediaId = UUID.randomUUID();
+		MediaDeleteView view = new MediaDeleteView(mediaId, groupId, userId, null, "groups/" + groupId + "/media/1.jpg");
+		when(mediaRepository.findMediaDeleteViewById(mediaId)).thenReturn(Optional.of(view));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		doThrow(new MediaStorageUnavailableException("MinIO down"))
+				.when(mediaStorageClient).deleteObject(view.storageKey());
+
+		assertThrows(MediaStorageUnavailableException.class, () -> mediaService.deleteMediaItem(mediaId, userId, false));
+		verify(mediaRepository, never()).deleteByMediaId(any());
+	}
+
+	@Test
+	void deleteMediaItemHandlesConcurrentDeletionGracefully() {
+		UUID mediaId = UUID.randomUUID();
+		MediaDeleteView view = new MediaDeleteView(mediaId, groupId, userId, null, "groups/" + groupId + "/media/1.jpg");
+		when(mediaRepository.findMediaDeleteViewById(mediaId)).thenReturn(Optional.of(view));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.deleteByMediaId(mediaId)).thenReturn(0);
+
+		assertThrows(ResourceNotFoundException.class, () -> mediaService.deleteMediaItem(mediaId, userId, false));
 	}
 }

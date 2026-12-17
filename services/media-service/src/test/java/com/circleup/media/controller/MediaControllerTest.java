@@ -38,12 +38,18 @@ import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -728,6 +734,132 @@ class MediaControllerTest {
 
 		// Ensure failed verification never produces READY status
 		assertEquals(UploadStatus.PENDING, mediaRepository.findById(pending.getId()).orElseThrow().getUploadStatus());
+	}
+
+	@Test
+	void deleteMediaItemByUploaderDeletesMinioObjectAndDbRecordWithoutTouchingAlbumOrOtherMedia()
+			throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", AlbumVisibility.GROUP_MEMBERS);
+		Media target = saveMedia(album, groupId, userId, "target.jpg", Instant.now());
+		Media sibling = saveMedia(album, groupId, userId, "sibling.jpg", Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(delete("/api/media/{mediaId}", target.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNoContent());
+
+		verify(mediaStorageClient).deleteObject(target.getStorageKey());
+		assertFalse(mediaRepository.findById(target.getId()).isPresent());
+		assertTrue(mediaRepository.findById(sibling.getId()).isPresent());
+		assertTrue(albumRepository.findById(album.getId()).isPresent());
+
+		// Repeated deletion returns 404
+		mockMvc.perform(delete("/api/media/{mediaId}", target.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+	}
+
+	@Test
+	void deleteMediaItemAllowsAlbumCreatorAndVerifiedRoleAdminAndDeniesUnauthorizedUsers() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		UUID uploaderId = UUID.randomUUID();
+		UUID ordinaryMemberId = UUID.randomUUID();
+
+		Album privateAlbum = saveAlbum(groupId, creatorId, "Private Album", AlbumVisibility.PRIVATE);
+		Media item1 = saveMedia(privateAlbum, groupId, uploaderId, "one.jpg", Instant.now());
+		Media item2 = saveMedia(privateAlbum, groupId, uploaderId, "two.jpg", Instant.now());
+
+		// Ordinary member is denied (403)
+		when(groupMembershipClient.isGroupMember(groupId, ordinaryMemberId)).thenReturn(true);
+		mockMvc.perform(delete("/api/media/{mediaId}", item1.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(ordinaryMemberId, List.of("ROLE_USER"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+		verify(mediaStorageClient, never()).deleteObject(any());
+
+		// Album creator can delete
+		when(groupMembershipClient.isGroupMember(groupId, creatorId)).thenReturn(true);
+		mockMvc.perform(delete("/api/media/{mediaId}", item1.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(creatorId, List.of("ROLE_USER"))))
+				.andExpect(status().isNoContent());
+		verify(mediaStorageClient).deleteObject(item1.getStorageKey());
+		assertFalse(mediaRepository.findById(item1.getId()).isPresent());
+
+		// Non-member ROLE_ADMIN is denied (403)
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(delete("/api/media/{mediaId}", item2.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Verified ROLE_ADMIN can delete
+		doReturn(true).when(groupMembershipClient).isGroupMember(groupId, userId);
+		mockMvc.perform(delete("/api/media/{mediaId}", item2.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isNoContent());
+		verify(mediaStorageClient).deleteObject(item2.getStorageKey());
+		assertFalse(mediaRepository.findById(item2.getId()).isPresent());
+	}
+
+	@Test
+	void deleteMediaItemPreservesMetadataOnMinioFailureAndHandlesMissingNonMemberAndInvalidInputs()
+			throws Exception {
+		Media media = saveMedia(null, groupId, userId, "photo.jpg", Instant.now());
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		// Non-member (403)
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(delete("/api/media/{mediaId}", media.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Membership unavailable (503)
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(delete("/api/media/{mediaId}", media.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		// MinIO connection failure returns 503 and preserves DB metadata for retry
+		doReturn(true).when(groupMembershipClient).isGroupMember(groupId, userId);
+		doThrow(new MediaStorageUnavailableException("MinIO connection failed"))
+				.when(mediaStorageClient).deleteObject(media.getStorageKey());
+		mockMvc.perform(delete("/api/media/{mediaId}", media.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("MEDIA_STORAGE_UNAVAILABLE"));
+		assertTrue(mediaRepository.findById(media.getId()).isPresent());
+
+		// Retry succeeds when MinIO recovers (or object was already missing)
+		doNothing().when(mediaStorageClient).deleteObject(media.getStorageKey());
+		mockMvc.perform(delete("/api/media/{mediaId}", media.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNoContent());
+		assertFalse(mediaRepository.findById(media.getId()).isPresent());
+
+		// Unknown media ID (404), invalid UUID (400), unauthenticated (401)
+		mockMvc.perform(delete("/api/media/{mediaId}", UUID.randomUUID())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+		mockMvc.perform(delete("/api/media/{mediaId}", "not-a-uuid")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
+
+		mockMvc.perform(delete("/api/media/{mediaId}", UUID.randomUUID()))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 	}
 
 	private Media saveMediaWithStatus(

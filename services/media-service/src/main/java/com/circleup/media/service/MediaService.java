@@ -12,6 +12,7 @@ import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.entity.Media;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
+import com.circleup.media.repository.MediaDeleteView;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
 import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
@@ -216,6 +217,35 @@ public class MediaService {
 		}
 
 		return item;
+	}
+
+	/**
+	 * Deletes a media item from MinIO and PostgreSQL without holding a DB transaction open during external calls.
+	 */
+	public void deleteMediaItem(UUID mediaId, UUID authenticatedUserId, boolean isAdmin) {
+		Objects.requireNonNull(mediaId, "mediaId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		MediaDeleteView view = mediaRepository.findMediaDeleteViewById(mediaId)
+				.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
+
+		if (!groupMembershipClient.isGroupMember(view.groupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		boolean isUploader = authenticatedUserId.equals(view.uploadedBy());
+		boolean isAlbumCreator = view.albumCreatedBy() != null && authenticatedUserId.equals(view.albumCreatedBy());
+		if (!isAdmin && !isUploader && !isAlbumCreator) {
+			throw new GroupAccessDeniedException("You do not have permission to delete this media item.");
+		}
+
+		// Delete object in MinIO before deleting PostgreSQL metadata so DB remains intact if storage fails.
+		mediaStorageClient.deleteObject(view.storageKey());
+
+		int deletedRows = mediaRepository.deleteByMediaId(mediaId);
+		if (deletedRows == 0) {
+			throw new ResourceNotFoundException("Media item not found.");
+		}
 	}
 
 	private Album resolveAndAuthorizeAlbum(UUID albumId, UUID groupId, UUID userId, boolean isAdmin) {

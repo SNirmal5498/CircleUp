@@ -116,6 +116,11 @@ public class MinioMediaStorageClient implements MediaStorageClient {
 							.object(objectKey)
 							.build()
 			);
+		} catch (ErrorResponseException ex) {
+			if (isNotFoundError(ex)) {
+				return;
+			}
+			throw new MediaStorageUnavailableException("Failed to delete object from MinIO.", ex);
 		} catch (MediaStorageUnavailableException ex) {
 			throw ex;
 		} catch (Exception ex) {
@@ -138,9 +143,10 @@ public class MinioMediaStorageClient implements MediaStorageClient {
 
 	private boolean isNotFoundError(ErrorResponseException ex) {
 		String code = ex.errorResponse() != null ? ex.errorResponse().code() : null;
+		if (code != null && !code.isBlank()) {
+			return ERROR_CODE_NO_SUCH_KEY.equals(code) || ERROR_CODE_NO_SUCH_OBJECT.equals(code);
+		}
 		int httpCode = ex.response() != null ? ex.response().code() : 0;
-		return ERROR_CODE_NO_SUCH_KEY.equals(code)
-				|| ERROR_CODE_NO_SUCH_OBJECT.equals(code)
-				|| httpCode == 404;
+		return httpCode == 404;
 	}
 }
