@@ -4,6 +4,7 @@ import com.circleup.media.client.GroupMembershipUnavailableException;
 import com.circleup.media.security.ApiErrorResponse;
 import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
 import com.circleup.media.service.GroupAccessDeniedException;
+import com.circleup.media.service.InvalidRequestException;
 import com.circleup.media.service.ResourceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
@@ -42,6 +43,20 @@ public class GlobalExceptionHandler {
 				"Request validation failed.",
 				request,
 				details
+		);
+	}
+
+	@ExceptionHandler(InvalidRequestException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidRequest(
+			InvalidRequestException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.BAD_REQUEST,
+				"VALIDATION_ERROR",
+				ex.getMessage(),
+				request,
+				ex.getDetails()
 		);
 	}
 

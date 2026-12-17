@@ -3,12 +3,15 @@ package com.circleup.media.service;
 import com.circleup.media.client.GroupMembershipClient;
 import com.circleup.media.dto.AlbumResponse;
 import com.circleup.media.dto.CreateAlbumRequest;
+import com.circleup.media.dto.UpdateAlbumRequest;
 import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.repository.AlbumRepository;
+import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -93,5 +96,81 @@ public class AlbumService {
 		}
 
 		return AlbumResponse.from(album);
+	}
+
+	/**
+	 * Partially updates an existing album's title, description, or visibility.
+	 */
+	@Transactional
+	public AlbumResponse updateAlbum(
+			UUID albumId,
+			UpdateAlbumRequest request,
+			UUID authenticatedUserId,
+			boolean isAdmin
+	) {
+		Objects.requireNonNull(albumId, "albumId must not be null");
+		Objects.requireNonNull(request, "request must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		validateUpdateRequest(request);
+
+		Album album = albumRepository.findById(albumId)
+				.orElseThrow(() -> new ResourceNotFoundException("Album not found."));
+
+		if (!groupMembershipClient.isGroupMember(album.getGroupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		// Group admin/owner verification is pending Group Service contract confirmation.
+		if (!isAdmin && !authenticatedUserId.equals(album.getCreatedBy())) {
+			throw new GroupAccessDeniedException("You do not have permission to update this album.");
+		}
+
+		if (request.isTitleProvided()) {
+			album.setTitle(request.getTitle().trim());
+		}
+		if (request.isDescriptionProvided()) {
+			album.setDescription(request.getDescription());
+		}
+		if (request.isVisibilityProvided()) {
+			album.setVisibility(request.getVisibility());
+		}
+
+		Album saved = albumRepository.saveAndFlush(album);
+		return AlbumResponse.from(saved);
+	}
+
+	private void validateUpdateRequest(UpdateAlbumRequest request) {
+		List<ApiErrorDetail> details = new ArrayList<>();
+
+		for (String unknownField : request.getUnknownFields()) {
+			details.add(new ApiErrorDetail(unknownField, "Field is not allowed."));
+		}
+
+		if (details.isEmpty() && !request.hasAnySupportedField()) {
+			details.add(new ApiErrorDetail("request", "At least one updatable field must be supplied."));
+		}
+
+		if (request.isTitleProvided()) {
+			String title = request.getTitle();
+			if (title == null || title.isBlank()) {
+				details.add(new ApiErrorDetail("title", "title must not be blank"));
+			} else if (title.length() > 150) {
+				details.add(new ApiErrorDetail("title", "title must not exceed 150 characters"));
+			}
+		}
+
+		if (request.isDescriptionProvided() && request.getDescription() != null
+				&& request.getDescription().length() > 1000) {
+			details.add(new ApiErrorDetail("description", "description must not exceed 1000 characters"));
+		}
+
+		if (request.isVisibilityProvided() && request.getVisibility() == null) {
+			details.add(new ApiErrorDetail("visibility", "visibility must not be null"));
+		}
+
+		if (!details.isEmpty()) {
+			throw new InvalidRequestException("Request validation failed.", details);
+		}
 	}
 }

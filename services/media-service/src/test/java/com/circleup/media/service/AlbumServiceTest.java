@@ -4,6 +4,7 @@ import com.circleup.media.client.GroupMembershipClient;
 import com.circleup.media.client.GroupMembershipUnavailableException;
 import com.circleup.media.dto.AlbumResponse;
 import com.circleup.media.dto.CreateAlbumRequest;
+import com.circleup.media.dto.UpdateAlbumRequest;
 import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.repository.AlbumRepository;
@@ -189,5 +190,45 @@ class AlbumServiceTest {
 		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
 
 		assertThrows(GroupAccessDeniedException.class, () -> albumService.getAlbumById(album.getId(), userId, false));
+	}
+
+	@Test
+	void updateAlbumUpdatesOnlyProvidedFieldsAndPreservesImmutableFields() {
+		UUID albumId = UUID.randomUUID();
+		Instant createdAt = Instant.parse("2026-12-17T08:00:00Z");
+		Album existing = new Album();
+		existing.setId(albumId);
+		existing.setGroupId(groupId);
+		existing.setCreatedBy(userId);
+		existing.setTitle("Original");
+		existing.setDescription("Original desc");
+		existing.setVisibility(AlbumVisibility.GROUP_MEMBERS);
+		existing.setCreatedAt(createdAt);
+		existing.setUpdatedAt(createdAt);
+
+		when(albumRepository.findById(albumId)).thenReturn(Optional.of(existing));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(albumRepository.saveAndFlush(any(Album.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+		UpdateAlbumRequest request = new UpdateAlbumRequest();
+		request.setTitle("  Updated  ");
+
+		AlbumResponse response = albumService.updateAlbum(albumId, request, userId, false);
+
+		assertEquals("Updated", response.title());
+		assertEquals("Original desc", response.description());
+		assertEquals(AlbumVisibility.GROUP_MEMBERS, response.visibility());
+		assertEquals(userId, response.createdBy());
+		assertEquals(groupId, response.groupId());
+		assertEquals(createdAt, response.createdAt());
+	}
+
+	@Test
+	void updateAlbumRejectsEmptyRequestWithoutHittingRepository() {
+		UpdateAlbumRequest empty = new UpdateAlbumRequest();
+
+		assertThrows(InvalidRequestException.class,
+				() -> albumService.updateAlbum(UUID.randomUUID(), empty, userId, false));
+		verify(albumRepository, never()).saveAndFlush(any());
 	}
 }

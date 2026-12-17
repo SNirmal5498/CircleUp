@@ -31,9 +31,12 @@ import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -516,6 +519,259 @@ class AlbumControllerTest {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.status").value(401))
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
+	@Test
+	void updateAlbumCreatorUpdatesTitleAndPreservesImmutableAndOmittedFields() throws Exception {
+		Instant createdAt = Instant.parse("2026-12-17T08:00:00Z");
+		Album album = saveAlbum(groupId, userId, "Original Title", "Original Desc",
+				AlbumVisibility.GROUP_MEMBERS, createdAt);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Updated College Trip" }
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.title").value("Updated College Trip"))
+				.andExpect(jsonPath("$.description").value("Original Desc"))
+				.andExpect(jsonPath("$.visibility").value("GROUP_MEMBERS"))
+				.andExpect(jsonPath("$.createdBy").value(userId.toString()))
+				.andExpect(jsonPath("$.groupId").value(groupId.toString()));
+
+		Album reloaded = albumRepository.findById(album.getId()).orElseThrow();
+		assertEquals("Updated College Trip", reloaded.getTitle());
+		assertEquals("Original Desc", reloaded.getDescription());
+		assertEquals(userId, reloaded.getCreatedBy());
+		assertEquals(groupId, reloaded.getGroupId());
+		assertEquals(createdAt, reloaded.getCreatedAt());
+		assertTrue(!reloaded.getUpdatedAt().isBefore(createdAt));
+	}
+
+	@Test
+	void updateAlbumCreatorUpdatesDescriptionAndCanClearDescription() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", "Initial Desc",
+				AlbumVisibility.GROUP_MEMBERS, Instant.parse("2026-12-17T08:00:00Z"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "description": "Updated trip photos" }
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.title").value("Trip"))
+				.andExpect(jsonPath("$.description").value("Updated trip photos"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "description": null }
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.title").value("Trip"))
+				.andExpect(jsonPath("$.description").doesNotExist());
+
+		Album reloaded = albumRepository.findById(album.getId()).orElseThrow();
+		assertNull(reloaded.getDescription());
+	}
+
+	@Test
+	void updateAlbumCreatorUpdatesVisibility() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", "Desc",
+				AlbumVisibility.GROUP_MEMBERS, Instant.parse("2026-12-17T08:00:00Z"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "visibility": "PRIVATE" }
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.visibility").value("PRIVATE"))
+				.andExpect(jsonPath("$.title").value("Trip"))
+				.andExpect(jsonPath("$.description").value("Desc"));
+	}
+
+	@Test
+	void updateAlbumRejectsEmptyRequestBlankTitleLongFieldsInvalidVisibilityAndUnknownFields() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", "Desc",
+				AlbumVisibility.GROUP_MEMBERS, Instant.now());
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "   " }
+								"""))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("title"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "%s" }
+								""".formatted("a".repeat(151))))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("title"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "description": "%s" }
+								""".formatted("b".repeat(1001))))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("description"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "visibility": "PUBLIC_WORLD" }
+								"""))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_REQUEST_BODY"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Valid", "groupId": "%s" }
+								""".formatted(UUID.randomUUID())))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.details[0].field").value("groupId"));
+	}
+
+	@Test
+	void updateAlbumDeniesNonCreatorOrdinaryMemberWith403() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		Album album = saveAlbum(groupId, creatorId, "Creator Album", null,
+				AlbumVisibility.GROUP_MEMBERS, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Hijacked" }
+								"""))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.status").value(403))
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
+	void updateAlbumAllowsRoleAdminWhoIsGroupMemberAndDeniesNonMemberRoleAdmin() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		Album album = saveAlbum(groupId, creatorId, "Creator Album", null,
+				AlbumVisibility.PRIVATE, Instant.now());
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		String adminToken = generateAccessToken(userId, List.of("ROLE_ADMIN"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Moderated Title" }
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.title").value("Moderated Title"))
+				.andExpect(jsonPath("$.createdBy").value(creatorId.toString()));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Blocked" }
+								"""))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
+	void updateAlbumHandlesNonMemberUnavailableAndUnknownAlbum() throws Exception {
+		Album album = saveAlbum(groupId, userId, "Trip", null,
+				AlbumVisibility.GROUP_MEMBERS, Instant.now());
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Updated" }
+								"""))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId))
+				.thenThrow(new GroupMembershipUnavailableException("Group Service unavailable"));
+		mockMvc.perform(patch("/api/media/albums/{albumId}", album.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Updated" }
+								"""))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		mockMvc.perform(patch("/api/media/albums/{albumId}", UUID.randomUUID())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{ "title": "Updated" }
+								"""))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+	}
+
+	private Album saveAlbum(
+			UUID targetGroupId,
+			UUID createdBy,
+			String title,
+			String description,
+			AlbumVisibility visibility,
+			Instant createdAt
+	) {
+		Album album = new Album();
+		album.setGroupId(targetGroupId);
+		album.setCreatedBy(createdBy);
+		album.setTitle(title);
+		album.setDescription(description);
+		album.setVisibility(visibility);
+		album.setCreatedAt(createdAt);
+		album.setUpdatedAt(createdAt);
+		return albumRepository.saveAndFlush(album);
 	}
 
 	private Album saveAlbum(
