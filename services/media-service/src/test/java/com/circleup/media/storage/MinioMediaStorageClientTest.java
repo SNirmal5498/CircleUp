@@ -11,6 +11,8 @@ import io.minio.messages.ErrorResponse;
 import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
+import io.minio.http.Method;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -79,6 +81,40 @@ class MinioMediaStorageClientTest {
 		assertEquals("groups/1/photo.jpg", result.objectKey());
 		assertNotNull(result.expiresAt());
 		verify(clientProvider, never()).getInternalClient();
+	}
+
+	@Test
+	void generatesPresignedGetUrlUsingPublicClientAndConfiguredExpiry() throws Exception {
+		when(clientProvider.getPublicClient()).thenReturn(publicClient);
+		when(publicClient.getPresignedObjectUrl(any(GetPresignedObjectUrlArgs.class)))
+				.thenReturn("https://cdn.circleup.local/circleup-media/groups/1/photo.jpg?X-Amz-Signature=get");
+
+		PresignedDownloadUrl result = storageClient.generatePresignedGetUrl(
+				"groups/1/photo.jpg",
+				Duration.ofMinutes(15)
+		);
+
+		ArgumentCaptor<GetPresignedObjectUrlArgs> argsCaptor = ArgumentCaptor.forClass(GetPresignedObjectUrlArgs.class);
+		verify(publicClient).getPresignedObjectUrl(argsCaptor.capture());
+		assertEquals(Method.GET, argsCaptor.getValue().method());
+		assertEquals(900, argsCaptor.getValue().expiry());
+		assertEquals("https://cdn.circleup.local/circleup-media/groups/1/photo.jpg?X-Amz-Signature=get", result.url());
+		assertNotNull(result.expiresAt());
+		verify(clientProvider, never()).getInternalClient();
+	}
+
+	@Test
+	void generatePresignedGetUrlThrowsStorageUnavailableWhenUnconfiguredOrConnectionFails() throws Exception {
+		properties.setAccessKey("");
+		assertThrows(MediaStorageUnavailableException.class,
+				() -> storageClient.generatePresignedGetUrl("groups/1/photo.jpg", Duration.ofMinutes(15)));
+
+		properties.setAccessKey("test-access-key");
+		when(clientProvider.getPublicClient()).thenReturn(publicClient);
+		when(publicClient.getPresignedObjectUrl(any(GetPresignedObjectUrlArgs.class)))
+				.thenThrow(new IOException("Connection refused"));
+		assertThrows(MediaStorageUnavailableException.class,
+				() -> storageClient.generatePresignedGetUrl("groups/1/photo.jpg", Duration.ofMinutes(15)));
 	}
 
 	@Test

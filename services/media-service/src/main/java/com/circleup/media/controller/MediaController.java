@@ -2,6 +2,7 @@ package com.circleup.media.controller;
 
 import com.circleup.media.dto.CompleteUploadRequest;
 import com.circleup.media.dto.CreateUploadUrlRequest;
+import com.circleup.media.dto.DownloadUrlResponse;
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PageResponse;
 import com.circleup.media.dto.PagedResponse;
@@ -90,6 +91,16 @@ public class MediaController {
 		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
 		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
 		return ResponseEntity.ok(mediaService.getMediaItemById(mediaId, authenticatedUserId, isAdmin));
+	}
+
+	@GetMapping("/{mediaId}/download-url")
+	public ResponseEntity<DownloadUrlResponse> generateDownloadUrl(
+			@PathVariable UUID mediaId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		return ResponseEntity.ok(mediaService.generateDownloadUrl(mediaId, authenticatedUserId, isAdmin));
 	}
 
 	@GetMapping("/items/{mediaId}")

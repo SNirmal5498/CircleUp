@@ -115,6 +115,16 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 			""")
 	Optional<MediaDeleteView> findMediaDeleteViewById(@Param("mediaId") UUID mediaId);
 
+	@Query("""
+			SELECT new com.circleup.media.repository.MediaDownloadView(
+				m.id, m.groupId, m.uploadedBy, a.visibility, a.createdBy, m.uploadStatus, m.storageKey
+			)
+			FROM Media m
+			LEFT JOIN m.album a
+			WHERE m.id = :mediaId
+			""")
+	Optional<MediaDownloadView> findMediaDownloadViewById(@Param("mediaId") UUID mediaId);
+
 	@Modifying
 	@Transactional
 	@Query("DELETE FROM Media m WHERE m.id = :mediaId")

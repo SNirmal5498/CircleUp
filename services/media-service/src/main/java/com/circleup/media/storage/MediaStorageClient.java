@@ -14,6 +14,11 @@ public interface MediaStorageClient {
 	PresignedUploadUrl generatePresignedPutUrl(String objectKey, String contentType, Duration expiry);
 
 	/**
+	 * Generates a presigned HTTP GET URL using the browser-accessible public endpoint.
+	 */
+	PresignedDownloadUrl generatePresignedGetUrl(String objectKey, Duration expiry);
+
+	/**
 	 * Checks whether an object exists in the configured bucket using the internal endpoint.
 	 */
 	boolean objectExists(String objectKey);

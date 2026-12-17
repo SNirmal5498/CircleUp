@@ -5,6 +5,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.time.Duration;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,6 +24,7 @@ class MinioPropertiesTest {
 		assertEquals("http://localhost:9000", boundProperties.resolvePublicEndpoint());
 		assertEquals("circleup-media", boundProperties.getBucket());
 		assertEquals("us-east-1", boundProperties.getRegion());
+		assertEquals(Duration.ofMinutes(15), boundProperties.getDownloadUrlExpiry());
 		assertFalse(boundProperties.isConfigured());
 	}
 

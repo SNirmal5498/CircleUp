@@ -11,6 +11,7 @@ import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaRepository;
 import com.circleup.media.storage.MediaStorageClient;
 import com.circleup.media.storage.MediaStorageUnavailableException;
+import com.circleup.media.storage.PresignedDownloadUrl;
 import com.circleup.media.storage.PresignedUploadUrl;
 import com.circleup.media.storage.StoredObjectMetadata;
 import io.jsonwebtoken.Jwts;
@@ -1020,6 +1021,135 @@ class MediaControllerTest {
 				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
 		mockMvc.perform(get("/api/media/albums/{albumId}/items", album.getId()))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
+	@Test
+	void generateDownloadUrlReturnsPresignedUrlForReadyMediaWithoutStorageDetails() throws Exception {
+		Media ready = saveMediaWithStatus(null, groupId, userId, "ready.jpg", UploadStatus.READY, Instant.now());
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		Instant expiresAt = Instant.parse("2026-12-17T16:45:00Z");
+		when(mediaStorageClient.generatePresignedGetUrl(eq(ready.getStorageKey()), eq(Duration.ofMinutes(15))))
+				.thenReturn(new PresignedDownloadUrl(
+						"https://cdn.circleup.local/circleup-media/download?X-Amz-Signature=xyz",
+						expiresAt
+				));
+
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", ready.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.mediaId").value(ready.getId().toString()))
+				.andExpect(jsonPath("$.downloadUrl")
+						.value("https://cdn.circleup.local/circleup-media/download?X-Amz-Signature=xyz"))
+				.andExpect(jsonPath("$.expiresAt").value(expiresAt.toString()))
+				.andExpect(jsonPath("$.storageBucket").doesNotExist())
+				.andExpect(jsonPath("$.storageKey").doesNotExist());
+	}
+
+	@Test
+	void generateDownloadUrlEnforcesPrivateAlbumAndRoleAdminRules() throws Exception {
+		UUID creatorId = UUID.randomUUID();
+		UUID ordinaryMemberId = UUID.randomUUID();
+		Album privateAlbum = saveAlbum(groupId, creatorId, "Private", AlbumVisibility.PRIVATE);
+		Media privateMedia = saveMediaWithStatus(privateAlbum, groupId, creatorId, "secret.jpg",
+				UploadStatus.READY, Instant.now());
+
+		when(mediaStorageClient.generatePresignedGetUrl(eq(privateMedia.getStorageKey()), any()))
+				.thenReturn(new PresignedDownloadUrl("https://cdn.circleup.local/secret",
+						Instant.now().plus(Duration.ofMinutes(15))));
+
+		// Unauthorized ordinary member -> 403
+		when(groupMembershipClient.isGroupMember(groupId, ordinaryMemberId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(ordinaryMemberId, List.of("ROLE_USER"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Creator -> 200
+		when(groupMembershipClient.isGroupMember(groupId, creatorId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(creatorId, List.of("ROLE_USER"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.downloadUrl").value("https://cdn.circleup.local/secret"));
+
+		// Verified ROLE_ADMIN -> 200
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.downloadUrl").value("https://cdn.circleup.local/secret"));
+
+		// Non-member ROLE_ADMIN -> 403
+		doReturn(false).when(groupMembershipClient).isGroupMember(groupId, userId);
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", privateMedia.getId())
+						.header(HttpHeaders.AUTHORIZATION,
+								"Bearer " + generateAccessToken(userId, List.of("ROLE_ADMIN"))))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
+	void generateDownloadUrlHandlesNonReadyStatesStorageFailureMembershipErrorsAndInvalidInputs()
+			throws Exception {
+		Media pending = saveMediaWithStatus(null, groupId, userId, "pending.jpg", UploadStatus.PENDING, Instant.now());
+		Media failed = saveMediaWithStatus(null, groupId, userId, "failed.jpg", UploadStatus.FAILED, Instant.now());
+		Media ready = saveMediaWithStatus(null, groupId, userId, "ready.jpg", UploadStatus.READY, Instant.now());
+		String token = generateAccessToken(userId, List.of("ROLE_USER"));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		// PENDING -> 409
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", pending.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("CONFLICT"));
+
+		// FAILED -> 409
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", failed.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("CONFLICT"));
+
+		// MinIO unavailable -> 503
+		when(mediaStorageClient.generatePresignedGetUrl(eq(ready.getStorageKey()), any()))
+				.thenThrow(new MediaStorageUnavailableException("MinIO unavailable"));
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", ready.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("MEDIA_STORAGE_UNAVAILABLE"));
+
+		// Non-member -> 403
+		doReturn(false).when(groupMembershipClient).isGroupMember(groupId, userId);
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", ready.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+		// Membership unavailable -> 503
+		doThrow(new GroupMembershipUnavailableException("Group Service unavailable"))
+				.when(groupMembershipClient).isGroupMember(groupId, userId);
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", ready.getId())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("GROUP_MEMBERSHIP_UNAVAILABLE"));
+
+		// Missing media (404), invalid UUID (400), unauthenticated (401)
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", UUID.randomUUID())
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", "not-a-uuid")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_PARAMETER"));
+
+		mockMvc.perform(get("/api/media/{mediaId}/download-url", ready.getId()))
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 	}

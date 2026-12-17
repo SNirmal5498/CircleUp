@@ -68,6 +68,35 @@ public class MinioMediaStorageClient implements MediaStorageClient {
 	}
 
 	@Override
+	public PresignedDownloadUrl generatePresignedGetUrl(String objectKey, Duration expiry) {
+		validateObjectKey(objectKey);
+		ensureConfigured();
+
+		Duration effectiveExpiry = (expiry != null && !expiry.isZero() && !expiry.isNegative())
+				? expiry
+				: minioProperties.getDownloadUrlExpiry();
+		int expirySeconds = Math.toIntExact(Math.max(1L, effectiveExpiry.toSeconds()));
+
+		try {
+			MinioClient publicClient = clientProvider.getPublicClient();
+			String url = publicClient.getPresignedObjectUrl(
+					GetPresignedObjectUrlArgs.builder()
+							.method(Method.GET)
+							.bucket(minioProperties.getBucket())
+							.object(objectKey)
+							.expiry(expirySeconds, TimeUnit.SECONDS)
+							.build()
+			);
+			Instant expiresAt = Instant.now().plusSeconds(expirySeconds);
+			return new PresignedDownloadUrl(url, expiresAt);
+		} catch (MediaStorageUnavailableException ex) {
+			throw ex;
+		} catch (Exception ex) {
+			throw new MediaStorageUnavailableException("Failed to generate presigned download URL.", ex);
+		}
+	}
+
+	@Override
 	public boolean objectExists(String objectKey) {
 		return getObjectMetadata(objectKey).isPresent();
 	}

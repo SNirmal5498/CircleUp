@@ -4,6 +4,7 @@ import com.circleup.media.client.GroupMembershipClient;
 import com.circleup.media.config.MinioProperties;
 import com.circleup.media.dto.CompleteUploadRequest;
 import com.circleup.media.dto.CreateUploadUrlRequest;
+import com.circleup.media.dto.DownloadUrlResponse;
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PageResponse;
 import com.circleup.media.dto.PagedResponse;
@@ -14,10 +15,12 @@ import com.circleup.media.entity.Media;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaDeleteView;
+import com.circleup.media.repository.MediaDownloadView;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
 import com.circleup.media.security.ApiErrorResponse.ApiErrorDetail;
 import com.circleup.media.storage.MediaStorageClient;
+import com.circleup.media.storage.PresignedDownloadUrl;
 import com.circleup.media.storage.PresignedUploadUrl;
 import com.circleup.media.storage.StoredObjectMetadata;
 import org.springframework.data.domain.Page;
@@ -251,6 +254,40 @@ public class MediaService {
 		}
 
 		return item;
+	}
+
+	/**
+	 * Generates a temporary presigned download URL for a READY media item after verifying membership and visibility.
+	 */
+	public DownloadUrlResponse generateDownloadUrl(UUID mediaId, UUID authenticatedUserId, boolean isAdmin) {
+		Objects.requireNonNull(mediaId, "mediaId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		MediaDownloadView view = mediaRepository.findMediaDownloadViewById(mediaId)
+				.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
+
+		if (!groupMembershipClient.isGroupMember(view.groupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		if (view.albumVisibility() == AlbumVisibility.PRIVATE
+				&& !isAdmin
+				&& !authenticatedUserId.equals(view.uploadedBy())
+				&& !authenticatedUserId.equals(view.albumCreatedBy())) {
+			throw new GroupAccessDeniedException("You do not have permission to download this private media item.");
+		}
+
+		if (view.uploadStatus() != UploadStatus.READY) {
+			throw new ResourceConflictException(
+					"Media item is not ready for download (status: " + view.uploadStatus() + ")."
+			);
+		}
+
+		PresignedDownloadUrl presigned = mediaStorageClient.generatePresignedGetUrl(
+				view.storageKey(),
+				minioProperties.getDownloadUrlExpiry()
+		);
+		return new DownloadUrlResponse(view.id(), presigned.url(), presigned.expiresAt());
 	}
 
 	/**

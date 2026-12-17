@@ -7,6 +7,7 @@ import com.circleup.media.config.MediaUploadProperties.MediaTypeUploadRule;
 import com.circleup.media.config.MinioProperties;
 import com.circleup.media.dto.CompleteUploadRequest;
 import com.circleup.media.dto.CreateUploadUrlRequest;
+import com.circleup.media.dto.DownloadUrlResponse;
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PageResponse;
 import com.circleup.media.dto.PagedResponse;
@@ -18,10 +19,12 @@ import com.circleup.media.entity.MediaType;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaDeleteView;
+import com.circleup.media.repository.MediaDownloadView;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
 import com.circleup.media.storage.MediaStorageClient;
 import com.circleup.media.storage.MediaStorageUnavailableException;
+import com.circleup.media.storage.PresignedDownloadUrl;
 import com.circleup.media.storage.PresignedUploadUrl;
 import com.circleup.media.storage.StoredObjectMetadata;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +78,7 @@ class MediaServiceTest {
 		minioProperties = new MinioProperties();
 		minioProperties.setBucket("circleup-media");
 		minioProperties.setPresignedUrlExpiry(Duration.ofMinutes(15));
+		minioProperties.setDownloadUrlExpiry(Duration.ofMinutes(15));
 
 		mediaService = new MediaService(
 				mediaRepository,
@@ -314,5 +318,31 @@ class MediaServiceTest {
 		PageResponse<MediaItemResponse> adminResult = mediaService.listAlbumMedia(albumId, userId, true, 0, 20);
 		assertEquals(0, adminResult.content().size());
 		assertEquals(0L, adminResult.totalElements());
+	}
+
+	@Test
+	void generateDownloadUrlReturnsPresignedUrlForReadyMediaAndRejectsNonReady() {
+		UUID mediaId = UUID.randomUUID();
+		String storageKey = "groups/" + groupId + "/media/file.jpg";
+		Instant expiresAt = Instant.now().plus(Duration.ofMinutes(15));
+
+		MediaDownloadView readyView = new MediaDownloadView(
+				mediaId, groupId, userId, AlbumVisibility.GROUP_MEMBERS, userId, UploadStatus.READY, storageKey
+		);
+		when(mediaRepository.findMediaDownloadViewById(mediaId)).thenReturn(Optional.of(readyView));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaStorageClient.generatePresignedGetUrl(storageKey, Duration.ofMinutes(15)))
+				.thenReturn(new PresignedDownloadUrl("https://cdn.circleup.local/download", expiresAt));
+
+		DownloadUrlResponse response = mediaService.generateDownloadUrl(mediaId, userId, false);
+		assertEquals(mediaId, response.mediaId());
+		assertEquals("https://cdn.circleup.local/download", response.downloadUrl());
+		assertEquals(expiresAt, response.expiresAt());
+
+		MediaDownloadView pendingView = new MediaDownloadView(
+				mediaId, groupId, userId, null, null, UploadStatus.PENDING, storageKey
+		);
+		when(mediaRepository.findMediaDownloadViewById(mediaId)).thenReturn(Optional.of(pendingView));
+		assertThrows(ResourceConflictException.class, () -> mediaService.generateDownloadUrl(mediaId, userId, false));
 	}
 }

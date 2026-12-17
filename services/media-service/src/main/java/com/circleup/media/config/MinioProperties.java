@@ -19,6 +19,7 @@ public class MinioProperties {
 	private String bucket = "circleup-media";
 	private String region = "us-east-1";
 	private Duration presignedUrlExpiry = Duration.ofMinutes(15);
+	private Duration downloadUrlExpiry = Duration.ofMinutes(15);
 
 	public String getEndpoint() {
 		return endpoint;
@@ -74,6 +75,14 @@ public class MinioProperties {
 
 	public void setPresignedUrlExpiry(Duration presignedUrlExpiry) {
 		this.presignedUrlExpiry = presignedUrlExpiry;
+	}
+
+	public Duration getDownloadUrlExpiry() {
+		return downloadUrlExpiry;
+	}
+
+	public void setDownloadUrlExpiry(Duration downloadUrlExpiry) {
+		this.downloadUrlExpiry = downloadUrlExpiry;
 	}
 
 	/**
