@@ -1,11 +1,14 @@
 package com.circleup.auth.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -25,6 +28,12 @@ import java.util.List;
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+	public static final String AUTH_ERROR_CODE_ATTRIBUTE = "circleup.auth.error_code";
+	public static final String ERROR_CODE_UNAUTHORIZED = "UNAUTHORIZED";
+	public static final String ERROR_CODE_TOKEN_EXPIRED = "TOKEN_EXPIRED";
+	public static final String ERROR_CODE_INVALID_TOKEN = "INVALID_TOKEN";
+
+	private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 	private static final String BEARER_PREFIX = "Bearer ";
 
 	private final JwtService jwtService;
@@ -48,6 +57,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 		String token = authHeader.substring(BEARER_PREFIX.length()).trim();
 		if (token.isEmpty()) {
 			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
+			log.debug("Rejected empty Bearer token");
 			filterChain.doFilter(request, response);
 			return;
 		}
@@ -63,10 +74,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 						new UsernamePasswordAuthenticationToken(subject, null, authorities);
 				authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 				SecurityContextHolder.getContext().setAuthentication(authentication);
+			} else if (subject == null || subject.isBlank()) {
+				SecurityContextHolder.clearContext();
+				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
+				log.debug("Rejected JWT token missing subject claim");
 			}
-		} catch (JwtException | IllegalArgumentException ex) {
-			// Invalid/expired tokens leave SecurityContext empty so SecurityFilterChain enforces 401.
+		} catch (ExpiredJwtException ex) {
 			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_EXPIRED);
+			log.debug("Rejected expired JWT token");
+		} catch (JwtException | IllegalArgumentException ex) {
+			// Invalid tokens leave SecurityContext empty so SecurityFilterChain enforces 401.
+			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
+			log.debug("Rejected invalid JWT token ({})", ex.getClass().getSimpleName());
 		}
 
 		filterChain.doFilter(request, response);

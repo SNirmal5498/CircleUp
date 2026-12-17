@@ -1,5 +1,6 @@
 package com.circleup.auth.config;
 
+import com.circleup.auth.security.CorrelationIdFilter;
 import com.circleup.auth.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,10 +12,21 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -26,6 +38,9 @@ class SecurityConfigTest {
 
 	@Autowired
 	private JwtService jwtService;
+
+	@Autowired
+	private JwtProperties jwtProperties;
 
 	private MockMvc mockMvc;
 
@@ -39,20 +54,67 @@ class SecurityConfigTest {
 	@Test
 	void actuatorHealthIsAccessibleWithoutAuthentication() throws Exception {
 		mockMvc.perform(get("/actuator/health"))
-				.andExpect(status().isOk());
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("UP"))
+				.andExpect(jsonPath("$.components").doesNotExist());
 	}
 
 	@Test
-	void protectedPathRejectsUnauthenticatedRequest() throws Exception {
-		mockMvc.perform(get("/api/auth/protected-check"))
-				.andExpect(status().isUnauthorized());
+	void protectedPathRejectsUnauthenticatedRequestWithAdrErrorEnvelope() throws Exception {
+		mockMvc.perform(get("/api/auth/protected-check")
+						.header("X-Request-Id", "req-unauth-1"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().string("X-Request-Id", "req-unauth-1"))
+				.andExpect(jsonPath("$.timestamp").isNotEmpty())
+				.andExpect(jsonPath("$.status").value(401))
+				.andExpect(jsonPath("$.error").value("Unauthorized"))
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+				.andExpect(jsonPath("$.message").value("Authentication is required."))
+				.andExpect(jsonPath("$.path").value("/api/auth/protected-check"))
+				.andExpect(jsonPath("$.correlationId").value("req-unauth-1"));
 	}
 
 	@Test
-	void protectedPathRejectsInvalidBearerToken() throws Exception {
+	void protectedPathRejectsInvalidBearerTokenWithoutLeakingDetails() throws Exception {
 		mockMvc.perform(get("/api/auth/protected-check")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer invalid.jwt.token"))
-				.andExpect(status().isUnauthorized());
+				.andExpect(status().isUnauthorized())
+				.andExpect(header().exists("X-Request-Id"))
+				.andExpect(jsonPath("$.status").value(401))
+				.andExpect(jsonPath("$.error").value("Unauthorized"))
+				.andExpect(jsonPath("$.code").value("INVALID_TOKEN"))
+				.andExpect(jsonPath("$.message").value("Invalid authentication token."))
+				.andExpect(jsonPath("$.correlationId").isNotEmpty())
+				.andExpect(content().string(not(containsString("JwtException"))))
+				.andExpect(content().string(not(containsString("invalid.jwt.token"))));
+	}
+
+	@Test
+	void protectedPathRejectsExpiredBearerTokenWithTokenExpiredCode() throws Exception {
+		Instant pastTime = Instant.now().minus(Duration.ofHours(1));
+		JwtService expiredIssuer = new JwtService(jwtProperties, Clock.fixed(pastTime, ZoneOffset.UTC));
+		String expiredToken = expiredIssuer.generateAccessToken("user-123", List.of("ROLE_USER"));
+
+		mockMvc.perform(get("/api/auth/protected-check")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.status").value(401))
+				.andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"))
+				.andExpect(jsonPath("$.message").value("Access token has expired."))
+				.andExpect(content().string(not(containsString("ExpiredJwtException"))));
+	}
+
+	@Test
+	void unsafeCorrelationIdHeaderIsSanitizedAndReplaced() throws Exception {
+		assertNull(CorrelationIdFilter.sanitize("bad\r\ninjected-header"));
+		assertNull(CorrelationIdFilter.sanitize("a".repeat(129)));
+		assertEquals("req-ok_1", CorrelationIdFilter.sanitize("  req-ok_1 "));
+
+		mockMvc.perform(get("/api/auth/protected-check")
+						.header("X-Request-Id", "bad header <script>"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.correlationId").isNotEmpty())
+				.andExpect(jsonPath("$.correlationId").value(not(containsString("<script>"))));
 	}
 
 	@Test
