@@ -17,8 +17,8 @@ When running locally on port `8081`:
 
 | Method & Path | Auth | Description |
 | :--- | :--- | :--- |
-| `POST /api/auth/register` | Public | Registers a new member (`ROLE_USER`), hashes password with BCrypt, and returns `201 Created` with `AuthResponse`. Errors: `400`, `409`. |
-| `POST /api/auth/login` | Public | Authenticates an existing member and returns `200 OK` with `AuthResponse`. Errors: `400`, `401`, `403`. |
+| `POST /api/auth/register` | Public | Registers a new member (`ROLE_USER`), hashes password with BCrypt, and returns `201 Created` with `AuthResponse`. Errors: `400`, `409`, `429`, `503`. |
+| `POST /api/auth/login` | Public | Authenticates an existing member and returns `200 OK` with `AuthResponse`. Errors: `400`, `401`, `403`, `429`, `503`. |
 | `GET /api/auth/me` | Bearer JWT | Returns `200 OK` with the authenticated user's `id` and `roles` extracted from the verified JWT. Errors: `401`. |
 | `GET /actuator/health` | Public | Health/liveness/readiness probe. |
 
@@ -78,6 +78,14 @@ For local non-test runs (`mvn spring-boot:run`), values may be exported in the s
 | `JWT_ACCESS_TOKEN_EXPIRATION` | Optional | ISO-8601 / Spring duration (defaults to `15m`). |
 | `AUTH_DB_POOL_MAX_SIZE` | Optional | Bounded HikariCP max pool size (defaults to `5`). |
 | `AUTH_DB_POOL_MIN_IDLE` | Optional | Bounded HikariCP min idle connections (defaults to `1`). |
+| `AUTH_RATE_LIMIT_ENABLED` | Optional | Enables distributed Redis rate limiting and brute-force cooldowns (defaults to `true`). |
+| `AUTH_RATE_LIMIT_FAILURE_POLICY` | Optional | Redis outage policy: `FAIL_CLOSED` (default, HTTP `503`) or `FAIL_OPEN`. |
+| `AUTH_RATE_LIMIT_LOGIN_MAX_REQUESTS` | Optional | Max `POST /api/auth/login` requests per IP window (defaults to `20` per `1m`). |
+| `AUTH_RATE_LIMIT_REGISTER_MAX_REQUESTS` | Optional | Max `POST /api/auth/register` requests per IP window (defaults to `5` per `5m`). |
+| `AUTH_BRUTE_FORCE_MAX_FAILED_ATTEMPTS` | Optional | Failed login attempts per `(IP, email)` before cooldown (defaults to `5` in `5m`, cooldown `5m`). |
+| `REDIS_HOST` / `REDIS_PORT` | **Yes (non-test)** | Redis host and port for distributed rate limiting (defaults to `localhost:6379`). |
+| `REDIS_USERNAME` / `REDIS_PASSWORD` | Optional / Prod | Redis ACL username and password (never hardcode secrets). |
+| `REDIS_SSL_ENABLED` | Optional | Enables TLS for Redis connections (defaults to `false`). |
 
 ---
 
@@ -119,4 +127,38 @@ On Windows with Maven installed globally:
 
 ```powershell
 mvn -f services/auth-service/pom.xml test
+```
+
+---
+
+## Docker Production Build & Hardening
+
+The [Dockerfile](Dockerfile) uses a multi-stage build (Maven 3.9 + Temurin 21 builder -> Temurin 21 JRE runtime), runs as non-root UID/GID `10001`, enables JVM container memory limits (`-XX:MaxRAMPercentage=75.0`, `-XX:+ExitOnOutOfMemoryError`), and defines a `HEALTHCHECK` against `http://localhost:8081/actuator/health`.
+
+Build from `services/auth-service/`:
+
+```bash
+docker build -t circleup-auth-service:1.0 services/auth-service
+```
+
+Run in production mode (`prod` profile, `--network circleup-net`, `--restart unless-stopped`, runtime `.env` secrets, and hardened container flags):
+
+```bash
+docker network create circleup-net || true
+
+docker run -d \
+  --name circleup-auth \
+  --network circleup-net \
+  --restart unless-stopped \
+  -p 8082:8081 \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 768m \
+  -e SPRING_PROFILES_ACTIVE=prod \
+  -e REDIS_HOST=circleup-redis \
+  -e REDIS_PORT=6379 \
+  --env-file .env \
+  circleup-auth-service:1.0
 ```

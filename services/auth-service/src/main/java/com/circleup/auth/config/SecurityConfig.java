@@ -1,5 +1,6 @@
 package com.circleup.auth.config;
 
+import com.circleup.auth.security.AuthRateLimitFilter;
 import com.circleup.auth.security.CorrelationIdFilter;
 import com.circleup.auth.security.JwtAuthenticationFilter;
 import com.circleup.auth.security.SecurityAccessDeniedHandler;
@@ -25,10 +26,11 @@ import org.springframework.security.web.context.SecurityContextHolderFilter;
  */
 @Configuration
 @EnableWebSecurity
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, RateLimitProperties.class})
 public class SecurityConfig {
 
 	private final JwtAuthenticationFilter jwtAuthenticationFilter;
+	private final AuthRateLimitFilter authRateLimitFilter;
 	private final CorrelationIdFilter correlationIdFilter;
 	private final SecurityAuthenticationEntryPoint authenticationEntryPoint;
 	private final SecurityAccessDeniedHandler accessDeniedHandler;
@@ -37,6 +39,7 @@ public class SecurityConfig {
 
 	public SecurityConfig(
 			JwtAuthenticationFilter jwtAuthenticationFilter,
+			AuthRateLimitFilter authRateLimitFilter,
 			CorrelationIdFilter correlationIdFilter,
 			SecurityAuthenticationEntryPoint authenticationEntryPoint,
 			SecurityAccessDeniedHandler accessDeniedHandler,
@@ -44,6 +47,7 @@ public class SecurityConfig {
 			@Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled
 	) {
 		this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+		this.authRateLimitFilter = authRateLimitFilter;
 		this.correlationIdFilter = correlationIdFilter;
 		this.authenticationEntryPoint = authenticationEntryPoint;
 		this.accessDeniedHandler = accessDeniedHandler;
@@ -74,6 +78,7 @@ public class SecurityConfig {
 					auth.anyRequest().authenticated();
 				})
 				.addFilterBefore(correlationIdFilter, SecurityContextHolderFilter.class)
+				.addFilterBefore(authRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
 				.addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
 				.build();
 	}

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -38,6 +39,9 @@ class ProductionProfileTest {
 
 	@Autowired
 	private DataSource dataSource;
+
+	@Autowired
+	private Environment environment;
 
 	private MockMvc mockMvc;
 
@@ -110,8 +114,27 @@ class ProductionProfileTest {
 		HikariDataSource hikari = assertInstanceOf(HikariDataSource.class, dataSource);
 		assertEquals(5, hikari.getMaximumPoolSize());
 		assertEquals(1, hikari.getMinimumIdle());
-		assertEquals(5000L, hikari.getConnectionTimeout());
-		assertEquals(1200000L, hikari.getMaxLifetime());
-		assertEquals(120000L, hikari.getKeepaliveTime());
+		assertEquals(10000L, hikari.getConnectionTimeout());
+		assertEquals(180000L, hikari.getIdleTimeout());
+		assertEquals(300000L, hikari.getMaxLifetime());
+		assertEquals(60000L, hikari.getKeepaliveTime());
+	}
+
+	@Test
+	void productionErrorSafetyPropertiesAndJsonErrorResponsesAreActive() throws Exception {
+		assertEquals("never", environment.getProperty("server.error.include-stacktrace"));
+		assertEquals("never", environment.getProperty("server.error.include-message"));
+		assertEquals("false", environment.getProperty("server.error.include-exception"));
+		assertEquals("never", environment.getProperty("server.error.include-binding-errors"));
+		assertEquals("false", environment.getProperty("springdoc.api-docs.enabled"));
+		assertEquals("false", environment.getProperty("springdoc.swagger-ui.enabled"));
+
+		mockMvc.perform(post("/api/auth/login")
+						.header("X-Request-Id", "req-prod-400")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.correlationId").value("req-prod-400"));
 	}
 }

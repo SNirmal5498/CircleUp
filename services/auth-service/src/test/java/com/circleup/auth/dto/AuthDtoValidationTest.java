@@ -69,6 +69,22 @@ class AuthDtoValidationTest {
 	}
 
 	@Test
+	void registerAndLoginRejectMultiBytePasswordsExceeding72Utf8Bytes() {
+		// 40 x 'é' = 40 chars (<= 72) but 80 UTF-8 bytes (> 72 BCrypt limit)
+		String multiByteOver72Bytes = "é".repeat(40);
+		RegisterRequest registerRequest = new RegisterRequest("member@circleup.local", multiByteOver72Bytes);
+		LoginRequest loginRequest = new LoginRequest("member@circleup.local", multiByteOver72Bytes);
+
+		Set<ConstraintViolation<RegisterRequest>> regViolations = validator.validate(registerRequest);
+		Set<ConstraintViolation<LoginRequest>> loginViolations = validator.validate(loginRequest);
+
+		assertEquals(1, regViolations.size());
+		assertEquals("password", regViolations.iterator().next().getPropertyPath().toString());
+		assertEquals(1, loginViolations.size());
+		assertEquals("password", loginViolations.iterator().next().getPropertyPath().toString());
+	}
+
+	@Test
 	void authResponseAndApiErrorResponsePreserveAdrStructure() {
 		UUID userId = UUID.randomUUID();
 		AuthResponse.UserSummary summary = new AuthResponse.UserSummary(

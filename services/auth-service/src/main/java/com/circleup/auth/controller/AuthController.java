@@ -7,6 +7,7 @@ import com.circleup.auth.dto.CurrentUserResponse;
 import com.circleup.auth.dto.LoginRequest;
 import com.circleup.auth.dto.RegisterRequest;
 import com.circleup.auth.exception.InvalidCredentialsException;
+import com.circleup.auth.security.ClientIpResolver;
 import com.circleup.auth.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -15,6 +16,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,9 +39,11 @@ import java.util.List;
 public class AuthController {
 
 	private final AuthService authService;
+	private final ClientIpResolver clientIpResolver;
 
-	public AuthController(AuthService authService) {
+	public AuthController(AuthService authService, ClientIpResolver clientIpResolver) {
 		this.authService = authService;
+		this.clientIpResolver = clientIpResolver;
 	}
 
 	@PostMapping("/register")
@@ -61,6 +65,16 @@ public class AuthController {
 			@ApiResponse(
 					responseCode = "409",
 					description = "Duplicate Email",
+					content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))
+			),
+			@ApiResponse(
+					responseCode = "429",
+					description = "Too Many Requests",
+					content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))
+			),
+			@ApiResponse(
+					responseCode = "503",
+					description = "Rate Limiter Unavailable",
 					content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))
 			)
 	})
@@ -94,10 +108,23 @@ public class AuthController {
 					responseCode = "403",
 					description = "Account Disabled",
 					content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))
+			),
+			@ApiResponse(
+					responseCode = "429",
+					description = "Too Many Requests",
+					content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))
+			),
+			@ApiResponse(
+					responseCode = "503",
+					description = "Rate Limiter Unavailable",
+					content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))
 			)
 	})
-	public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
-		return ResponseEntity.ok(authService.login(request));
+	public ResponseEntity<AuthResponse> login(
+			@Valid @RequestBody LoginRequest request,
+			HttpServletRequest httpRequest
+	) {
+		return ResponseEntity.ok(authService.login(request, clientIpResolver.resolve(httpRequest)));
 	}
 
 	@GetMapping("/me")

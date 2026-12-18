@@ -11,6 +11,8 @@ import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.security.JwtService;
+import com.circleup.auth.security.LoginAttemptTracker;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -26,11 +28,25 @@ import java.util.Locale;
 public class AuthService {
 
 	private static final String INVALID_CREDENTIALS_MESSAGE = "Invalid email or password.";
+	private static final LoginAttemptTracker NO_OP_ATTEMPT_TRACKER = new LoginAttemptTracker() {
+		@Override
+		public void assertNotBlocked(String clientIp, String normalizedEmail) {
+		}
+
+		@Override
+		public void recordFailure(String clientIp, String normalizedEmail) {
+		}
+
+		@Override
+		public void recordSuccess(String clientIp, String normalizedEmail) {
+		}
+	};
 
 	private final AuthUserRepository authUserRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final JwtService jwtService;
 	private final JwtProperties jwtProperties;
+	private final LoginAttemptTracker loginAttemptTracker;
 
 	public AuthService(
 			AuthUserRepository authUserRepository,
@@ -38,10 +54,28 @@ public class AuthService {
 			JwtService jwtService,
 			JwtProperties jwtProperties
 	) {
+		this(
+				authUserRepository,
+				passwordEncoder,
+				jwtService,
+				jwtProperties,
+				NO_OP_ATTEMPT_TRACKER
+		);
+	}
+
+	@Autowired
+	public AuthService(
+			AuthUserRepository authUserRepository,
+			PasswordEncoder passwordEncoder,
+			JwtService jwtService,
+			JwtProperties jwtProperties,
+			LoginAttemptTracker loginAttemptTracker
+	) {
 		this.authUserRepository = authUserRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.jwtService = jwtService;
 		this.jwtProperties = jwtProperties;
+		this.loginAttemptTracker = loginAttemptTracker;
 	}
 
 	/**
@@ -59,7 +93,7 @@ public class AuthService {
 
 		AuthUser savedUser;
 		try {
-			savedUser = authUserRepository.save(user);
+			savedUser = authUserRepository.saveAndFlush(user);
 		} catch (DataIntegrityViolationException ex) {
 			throw new DuplicateEmailException("An account with this email already exists.");
 		}
@@ -72,19 +106,29 @@ public class AuthService {
 	 */
 	@Transactional(readOnly = true)
 	public AuthResponse login(LoginRequest request) {
-		String normalizedEmail = normalizeEmail(request.email());
-		AuthUser user = authUserRepository.findByEmailIgnoreCase(normalizedEmail)
-				.orElseThrow(() -> new InvalidCredentialsException(INVALID_CREDENTIALS_MESSAGE));
+		return login(request, "local");
+	}
 
-		// Verify password before checking account status to avoid leaking whether an account is disabled.
-		if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+	/**
+	 * Authenticates an existing user with per-client brute-force protection and issues a JWT access token.
+	 */
+	@Transactional(readOnly = true)
+	public AuthResponse login(LoginRequest request, String clientIp) {
+		String normalizedEmail = normalizeEmail(request.email());
+		loginAttemptTracker.assertNotBlocked(clientIp, normalizedEmail);
+
+		AuthUser user = authUserRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+		if (user == null || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+			loginAttemptTracker.recordFailure(clientIp, normalizedEmail);
 			throw new InvalidCredentialsException(INVALID_CREDENTIALS_MESSAGE);
 		}
 
+		// Verify password before checking account status to avoid leaking whether an account is disabled.
 		if (!user.isEnabled()) {
 			throw new AccountDisabledException("This account has been disabled.");
 		}
 
+		loginAttemptTracker.recordSuccess(clientIp, normalizedEmail);
 		return buildAuthResponse(user);
 	}
 

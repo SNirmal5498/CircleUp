@@ -5,6 +5,7 @@ import com.circleup.auth.dto.ApiErrorResponse.FieldErrorDetail;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -106,6 +107,40 @@ public class GlobalExceptionHandler {
 				request,
 				List.of()
 		);
+	}
+
+	@ExceptionHandler(RateLimitExceededException.class)
+	public ResponseEntity<ApiErrorResponse> handleRateLimitExceeded(
+			RateLimitExceededException ex,
+			HttpServletRequest request
+	) {
+		ApiErrorResponse body = errorResponseFactory.create(
+				HttpStatus.TOO_MANY_REQUESTS,
+				ex.getErrorCode(),
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+		return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+				.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+				.body(body);
+	}
+
+	@ExceptionHandler(RateLimitServiceUnavailableException.class)
+	public ResponseEntity<ApiErrorResponse> handleRateLimitServiceUnavailable(
+			RateLimitServiceUnavailableException ex,
+			HttpServletRequest request
+	) {
+		ApiErrorResponse body = errorResponseFactory.create(
+				HttpStatus.SERVICE_UNAVAILABLE,
+				RateLimitServiceUnavailableException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+				.body(body);
 	}
 
 	@ExceptionHandler(NoResourceFoundException.class)

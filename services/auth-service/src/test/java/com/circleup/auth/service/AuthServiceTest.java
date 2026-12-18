@@ -66,7 +66,7 @@ class AuthServiceTest {
 	void registerNormalizesEmailHashesPasswordAssignsDefaultRoleAndGeneratesJwt() {
 		UUID generatedId = UUID.randomUUID();
 		when(authUserRepository.existsByEmailIgnoreCase("alice@circleup.local")).thenReturn(false);
-		when(authUserRepository.save(any(AuthUser.class))).thenAnswer(invocation -> {
+		when(authUserRepository.saveAndFlush(any(AuthUser.class))).thenAnswer(invocation -> {
 			AuthUser user = invocation.getArgument(0);
 			ReflectionTestUtils.setField(user, "id", generatedId);
 			return user;
@@ -79,7 +79,7 @@ class AuthServiceTest {
 		);
 
 		ArgumentCaptor<AuthUser> userCaptor = ArgumentCaptor.forClass(AuthUser.class);
-		verify(authUserRepository).save(userCaptor.capture());
+		verify(authUserRepository).saveAndFlush(userCaptor.capture());
 		AuthUser saved = userCaptor.getValue();
 
 		assertEquals("alice@circleup.local", saved.getEmail());
@@ -106,14 +106,14 @@ class AuthServiceTest {
 				() -> authService.register(new RegisterRequest("ALICE@circleup.local", "StrongPass123!"))
 		);
 
-		verify(authUserRepository, never()).save(any());
+		verify(authUserRepository, never()).saveAndFlush(any());
 		verify(jwtService, never()).generateAccessToken(any(), any());
 	}
 
 	@Test
 	void registerMapsConcurrentUniqueConstraintViolationToDuplicateEmailException() {
 		when(authUserRepository.existsByEmailIgnoreCase("alice@circleup.local")).thenReturn(false);
-		when(authUserRepository.save(any(AuthUser.class)))
+		when(authUserRepository.saveAndFlush(any(AuthUser.class)))
 				.thenThrow(new DataIntegrityViolationException("duplicate key"));
 
 		assertThrows(
