@@ -80,13 +80,18 @@ public class JwtService {
 	}
 
 	/**
-	 * Validates the token signature, expiration, issuer, and token type, returning parsed claims.
+	 * Validates the token signature, expiration, issuer, token type, and non-blank subject, returning parsed claims.
 	 */
 	public Claims parseAndValidateToken(String token) {
 		if (token == null || token.isBlank()) {
 			throw new IllegalArgumentException("JWT token must not be blank.");
 		}
-		return buildParser().parseSignedClaims(token).getPayload();
+		Claims claims = buildParser().parseSignedClaims(token).getPayload();
+		String subject = claims.getSubject();
+		if (subject == null || subject.isBlank()) {
+			throw new IllegalArgumentException("JWT token subject must not be blank.");
+		}
+		return claims;
 	}
 
 	/**
@@ -108,6 +113,7 @@ public class JwtService {
 		return roleList.stream()
 				.filter(String.class::isInstance)
 				.map(String.class::cast)
+				.filter(role -> !role.isBlank())
 				.toList();
 	}
 

@@ -4,6 +4,51 @@ Foundational authentication and JWT security service for CircleUp (`server.port=
 
 ---
 
+## Swagger UI & OpenAPI Documentation
+
+When running locally on port `8081`:
+
+* **Swagger UI:** `http://localhost:8081/swagger-ui/index.html` (or `http://localhost:8081/swagger-ui.html`)
+* **OpenAPI JSON:** `http://localhost:8081/v3/api-docs`
+
+---
+
+## API Endpoints
+
+| Method & Path | Auth | Description |
+| :--- | :--- | :--- |
+| `POST /api/auth/register` | Public | Registers a new member (`ROLE_USER`), hashes password with BCrypt, and returns `201 Created` with `AuthResponse`. Errors: `400`, `409`, `429`, `503`. |
+| `POST /api/auth/login` | Public | Authenticates an existing member and returns `200 OK` with `AuthResponse`. Errors: `400`, `401`, `403`, `429`, `503`. |
+| `GET /api/auth/me` | Bearer JWT | Returns `200 OK` with the authenticated user's `id` and `roles` extracted from the verified JWT. Errors: `401`. |
+| `GET /actuator/health` | Public | Health/liveness/readiness probe. |
+
+### Example Requests
+
+**Register (`POST /api/auth/register`):**
+```json
+{
+  "email": "member@example.com",
+  "password": "ChangeThisPassword123!"
+}
+```
+
+**Login (`POST /api/auth/login`):**
+```json
+{
+  "email": "member@example.com",
+  "password": "ChangeThisPassword123!"
+}
+```
+
+### Using Bearer JWT in Swagger UI
+
+1. Open `http://localhost:8081/swagger-ui/index.html`.
+2. Expand `POST /api/auth/register` (or `POST /api/auth/login`), click **Try it out**, submit a valid request, and copy the `accessToken` string from the response.
+3. Click **Authorize** at the top right of Swagger UI, paste only the raw `accessToken` (without typing `Bearer `), and confirm **Authorize**.
+4. Expand `GET /api/auth/me`, click **Try it out** → **Execute** to verify `200 OK` with your authenticated `id` and `roles`.
+
+---
+
 ## JWT Configuration Properties
 
 Configured in [application.properties](src/main/resources/application.properties) and bound via `JwtProperties` (`circleup.jwt.*`):
@@ -20,7 +65,7 @@ Startup validation (`JwtProperties#validate`) fails fast if `circleup.jwt.secret
 
 ## Required Environment Variables
 
-For local non-test runs (`mvn spring-boot:run`), values may be exported in the shell or placed in the git-ignored root `.env` file:
+For local non-test runs (`mvn spring-boot:run`), values may be exported in the shell or placed in the git-ignored root `.env` file (see root `.env.example` for safe template variable names):
 
 | Variable | Required | Example / Notes |
 | :--- | :--- | :--- |
@@ -31,24 +76,47 @@ For local non-test runs (`mvn spring-boot:run`), values may be exported in the s
 | `AUTH_DB_PASSWORD` | **Yes** | PostgreSQL password for `AUTH_DB_USERNAME`. |
 | `JWT_ISSUER` | Optional | Defaults to `circleup-auth-service`. |
 | `JWT_ACCESS_TOKEN_EXPIRATION` | Optional | ISO-8601 / Spring duration (defaults to `15m`). |
+| `AUTH_DB_POOL_MAX_SIZE` | Optional | Bounded HikariCP max pool size (defaults to `5`). |
+| `AUTH_DB_POOL_MIN_IDLE` | Optional | Bounded HikariCP min idle connections (defaults to `1`). |
+| `AUTH_RATE_LIMIT_ENABLED` | Optional | Enables distributed Redis rate limiting and brute-force cooldowns (defaults to `true`). |
+| `AUTH_RATE_LIMIT_FAILURE_POLICY` | Optional | Redis outage policy: `FAIL_CLOSED` (default, HTTP `503`) or `FAIL_OPEN`. |
+| `AUTH_RATE_LIMIT_LOGIN_MAX_REQUESTS` | Optional | Max `POST /api/auth/login` requests per IP window (defaults to `20` per `1m`). |
+| `AUTH_RATE_LIMIT_REGISTER_MAX_REQUESTS` | Optional | Max `POST /api/auth/register` requests per IP window (defaults to `5` per `5m`). |
+| `AUTH_BRUTE_FORCE_MAX_FAILED_ATTEMPTS` | Optional | Failed login attempts per `(IP, email)` before cooldown (defaults to `5` in `5m`, cooldown `5m`). |
+| `REDIS_HOST` / `REDIS_PORT` | **Yes (non-test)** | Redis host and port for distributed rate limiting (defaults to `localhost:6379`). |
+| `REDIS_USERNAME` / `REDIS_PASSWORD` | Optional / Prod | Redis ACL username and password (never hardcode secrets). |
+| `REDIS_SSL_ENABLED` | Optional | Enables TLS for Redis connections (defaults to `false`). |
 
 ---
 
-## How the JWT & Security Foundation Works
+## Production Profile (`prod`)
 
-1. **`JwtProperties`** (`com.circleup.auth.config`): Binds and validates `circleup.jwt.*` configuration at startup.
-2. **`JwtService`** (`com.circleup.auth.security`):
-   - Generates `HS256`-signed JWT access tokens containing `jti`, `iss`, `sub`, `iat`, `exp`, `tokenType="ACCESS"`, and `roles` (no passwords or sensitive fields).
-   - Validates signature, expiration, `tokenType="ACCESS"`, and configured `issuer` via `parseAndValidateToken` / `isTokenValid`.
-   - Extracts `subject`, `roles`, and `expiration` from validated tokens.
-3. **`JwtAuthenticationFilter`** (`com.circleup.auth.security`): Reads `Authorization: Bearer <token>` headers, validates tokens via `JwtService`, and populates `SecurityContextHolder` when valid; invalid/expired tokens clear the context without logging token material.
-4. **`SecurityConfig`** (`com.circleup.auth.config`): Configures stateless Spring Security (`SessionCreationPolicy.STATELESS`, `401 Unauthorized` entry point, form login/HTTP Basic disabled). Permits `/actuator/health` and `/actuator/health/**`, and requires authentication on all other endpoints until explicit public auth endpoints are added.
+Activate with `SPRING_PROFILES_ACTIVE=prod` (see `src/main/resources/application-prod.properties`):
+* Disables `/v3/api-docs` and `/swagger-ui/**` (`springdoc.api-docs.enabled=false`, `springdoc.swagger-ui.enabled=false`).
+* Restricts Actuator web exposure to `health` with `show-details=never` and `show-components=never`.
+* Preserves JWT verification, bounded HikariCP pooling, and ADR 0001 JSON error responses without exposing stack traces.
+
+---
+
+## Running Auth Service Locally
+
+From the CircleUp repository root (requires root `.env` populated):
+
+```powershell
+mvn -f services/auth-service/pom.xml spring-boot:run
+```
+
+Or from `services/auth-service/`:
+
+```bash
+./mvnw spring-boot:run
+```
 
 ---
 
 ## Running Tests
 
-Tests use the `test` profile (`src/test/resources/application-test.properties`) with an in-memory H2 database in PostgreSQL compatibility mode and a test-only JWT secret—no Docker container or real PostgreSQL credentials are required:
+Tests use the `test` profile (`src/test/resources/application-test.properties`) with Flyway + an in-memory H2 database in PostgreSQL compatibility mode and a test-only JWT secret—no Docker container or real PostgreSQL credentials are required:
 
 ```bash
 cd services/auth-service
@@ -59,4 +127,38 @@ On Windows with Maven installed globally:
 
 ```powershell
 mvn -f services/auth-service/pom.xml test
+```
+
+---
+
+## Docker Production Build & Hardening
+
+The [Dockerfile](Dockerfile) uses a multi-stage build (Maven 3.9 + Temurin 21 builder -> Temurin 21 JRE runtime), runs as non-root UID/GID `10001`, enables JVM container memory limits (`-XX:MaxRAMPercentage=75.0`, `-XX:+ExitOnOutOfMemoryError`), and defines a `HEALTHCHECK` against `http://localhost:8081/actuator/health`.
+
+Build from `services/auth-service/`:
+
+```bash
+docker build -t circleup-auth-service:1.0 services/auth-service
+```
+
+Run in production mode (`prod` profile, `--network circleup-net`, `--restart unless-stopped`, runtime `.env` secrets, and hardened container flags):
+
+```bash
+docker network create circleup-net || true
+
+docker run -d \
+  --name circleup-auth \
+  --network circleup-net \
+  --restart unless-stopped \
+  -p 8082:8081 \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 768m \
+  -e SPRING_PROFILES_ACTIVE=prod \
+  -e REDIS_HOST=circleup-redis \
+  -e REDIS_PORT=6379 \
+  --env-file .env \
+  circleup-auth-service:1.0
 ```

@@ -128,4 +128,47 @@ class JwtServiceTest {
 		assertFalse(jwtService.isTokenValid(refreshLikeToken));
 		assertThrows(IncorrectClaimException.class, () -> jwtService.parseAndValidateToken(refreshLikeToken));
 	}
+
+	@Test
+	void rejectsTokenMissingSubject() {
+		SecretKey key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+		String noSubToken = Jwts.builder()
+				.issuer(TEST_ISSUER)
+				.claim("tokenType", "ACCESS")
+				.issuedAt(Date.from(FIXED_NOW))
+				.expiration(Date.from(FIXED_NOW.plus(Duration.ofMinutes(15))))
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+
+		assertFalse(jwtService.isTokenValid(noSubToken));
+		assertThrows(IllegalArgumentException.class, () -> jwtService.parseAndValidateToken(noSubToken));
+	}
+
+	@Test
+	void handlesMissingOrMalformedRolesClaimSafely() {
+		SecretKey key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+		String stringRolesToken = Jwts.builder()
+				.issuer(TEST_ISSUER)
+				.subject("user-123")
+				.claim("tokenType", "ACCESS")
+				.claim("roles", "ROLE_ADMIN")
+				.issuedAt(Date.from(FIXED_NOW))
+				.expiration(Date.from(FIXED_NOW.plus(Duration.ofMinutes(15))))
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+
+		assertEquals(List.of(), jwtService.extractRoles(stringRolesToken));
+
+		String mixedRolesToken = Jwts.builder()
+				.issuer(TEST_ISSUER)
+				.subject("user-123")
+				.claim("tokenType", "ACCESS")
+				.claim("roles", java.util.Arrays.asList("ROLE_USER", "", "  ", 42, null))
+				.issuedAt(Date.from(FIXED_NOW))
+				.expiration(Date.from(FIXED_NOW.plus(Duration.ofMinutes(15))))
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+
+		assertEquals(List.of("ROLE_USER"), jwtService.extractRoles(mixedRolesToken));
+	}
 }

@@ -1,0 +1,112 @@
+package com.circleup.auth.security;
+
+import com.circleup.auth.config.RateLimitProperties;
+import com.circleup.auth.exception.ApiErrorResponseFactory;
+import com.circleup.auth.exception.RateLimitServiceUnavailableException;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+
+/**
+ * Enforces per-IP distributed sliding-window rate limits on public login and registration endpoints.
+ */
+@Component
+public class AuthRateLimitFilter extends OncePerRequestFilter {
+
+	public static final String RATE_LIMIT_EXCEEDED_CODE = "RATE_LIMIT_EXCEEDED";
+	private static final String LOGIN_PATH = "/api/auth/login";
+	private static final String REGISTER_PATH = "/api/auth/register";
+	private static final String TOO_MANY_REQUESTS_MESSAGE = "Too many requests. Please try again later.";
+	private static final Logger log = LoggerFactory.getLogger(AuthRateLimitFilter.class);
+
+	private final RateLimitProperties properties;
+	private final RateLimiter rateLimiter;
+	private final ClientIpResolver clientIpResolver;
+	private final ApiErrorResponseFactory errorResponseFactory;
+
+	public AuthRateLimitFilter(
+			RateLimitProperties properties,
+			RateLimiter rateLimiter,
+			ClientIpResolver clientIpResolver,
+			ApiErrorResponseFactory errorResponseFactory
+	) {
+		this.properties = properties;
+		this.rateLimiter = rateLimiter;
+		this.clientIpResolver = clientIpResolver;
+		this.errorResponseFactory = errorResponseFactory;
+	}
+
+	@Override
+	protected void doFilterInternal(
+			HttpServletRequest request,
+			HttpServletResponse response,
+			FilterChain filterChain
+	) throws ServletException, IOException {
+		if (!properties.isEnabled() || !HttpMethod.POST.matches(request.getMethod())) {
+			filterChain.doFilter(request, response);
+			return;
+		}
+
+		String path = request.getRequestURI();
+		RateLimitProperties.EndpointLimit endpointLimit;
+		String bucketPrefix;
+
+		if (LOGIN_PATH.equals(path)) {
+			endpointLimit = properties.getLogin();
+			bucketPrefix = "login";
+		} else if (REGISTER_PATH.equals(path)) {
+			endpointLimit = properties.getRegister();
+			bucketPrefix = "register";
+		} else {
+			filterChain.doFilter(request, response);
+			return;
+		}
+
+		String clientIp = clientIpResolver.resolve(request);
+		RateLimiter.RateLimitDecision decision;
+		try {
+			decision = rateLimiter.tryAcquire(
+					bucketPrefix,
+					clientIp,
+					endpointLimit.getMaxRequests(),
+					endpointLimit.getWindow()
+			);
+		} catch (RateLimitServiceUnavailableException ex) {
+			response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()));
+			errorResponseFactory.writeServletResponse(
+					response,
+					request,
+					HttpStatus.SERVICE_UNAVAILABLE,
+					RateLimitServiceUnavailableException.ERROR_CODE,
+					ex.getMessage()
+			);
+			return;
+		}
+
+		if (!decision.allowed()) {
+			log.warn("Rate limit exceeded on endpoint={} clientIp={} retryAfterSeconds={}",
+					bucketPrefix, clientIp, decision.retryAfterSeconds());
+			response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(decision.retryAfterSeconds()));
+			errorResponseFactory.writeServletResponse(
+					response,
+					request,
+					HttpStatus.TOO_MANY_REQUESTS,
+					RATE_LIMIT_EXCEEDED_CODE,
+					TOO_MANY_REQUESTS_MESSAGE
+			);
+			return;
+		}
+
+		filterChain.doFilter(request, response);
+	}
+}

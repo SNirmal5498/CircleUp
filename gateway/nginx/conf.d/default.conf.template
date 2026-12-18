@@ -1,0 +1,118 @@
+server {
+    listen 8080;
+    server_name _;
+
+    server_tokens off;
+
+    # Docker embedded DNS for dynamic service resolution without static upstream failures
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    # Gateway security & correlation headers applied consistently across responses
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Request-Id $correlation_id always;
+
+    # Gateway health check (independent of downstream services)
+    location = /health {
+        access_log off;
+        default_type application/json;
+        return 200 '{"status":"UP","service":"circleup-gateway"}';
+    }
+
+    # Block external access to Spring Boot Actuator, Swagger UI, and OpenAPI docs
+    location ^~ /actuator {
+        return 404;
+    }
+
+    location ^~ /swagger-ui {
+        return 404;
+    }
+
+    location = /swagger-ui.html {
+        return 404;
+    }
+
+    location ^~ /v3/api-docs {
+        return 404;
+    }
+
+    # Auth Service routes (Agent 1)
+    location ^~ /api/auth/ {
+        limit_req zone=auth_edge burst=30 nodelay;
+
+        set $auth_upstream "http://${AUTH_UPSTREAM_HOST}:8081";
+        proxy_pass $auth_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+
+        # Overwrite client-supplied forwarding headers safely using the TCP peer address
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        # Avoid duplicate headers when Auth Service also emits standard security/correlation headers
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    15s;
+        proxy_intercept_errors off;
+    }
+
+    # Group Service placeholder (Agent 2 — pending finalized API contract)
+    location ^~ /api/groups {
+        return 503;
+    }
+
+    # Media Service placeholder (Agent 4 — pending finalized API contract)
+    location ^~ /api/media {
+        return 503;
+    }
+
+    # Unknown API routes return ADR 0001 JSON 404
+    location /api/ {
+        return 404;
+    }
+
+    location / {
+        return 404;
+    }
+
+    # Standardized ADR 0001 JSON error responses for gateway-originated errors
+    error_page 404 = @json_404;
+    error_page 429 = @json_429;
+    error_page 502 504 = @json_502;
+    error_page 503 = @json_503;
+
+    location @json_404 {
+        internal;
+        default_type application/json;
+        return 404 '{"timestamp":"$time_iso8601","status":404,"error":"Not Found","code":"RESOURCE_NOT_FOUND","message":"The requested endpoint does not exist.","path":"$uri","details":[],"correlationId":"$correlation_id"}';
+    }
+
+    location @json_429 {
+        internal;
+        default_type application/json;
+        return 429 '{"timestamp":"$time_iso8601","status":429,"error":"Too Many Requests","code":"RATE_LIMIT_EXCEEDED","message":"Too many requests. Please try again later.","path":"$uri","details":[],"correlationId":"$correlation_id"}';
+    }
+
+    location @json_502 {
+        internal;
+        default_type application/json;
+        return 502 '{"timestamp":"$time_iso8601","status":502,"error":"Bad Gateway","code":"UPSTREAM_UNAVAILABLE","message":"Upstream service is temporarily unavailable.","path":"$uri","details":[],"correlationId":"$correlation_id"}';
+    }
+
+    location @json_503 {
+        internal;
+        default_type application/json;
+        return 503 '{"timestamp":"$time_iso8601","status":503,"error":"Service Unavailable","code":"SERVICE_UNAVAILABLE","message":"This service route is a placeholder pending API contract and service deployment.","path":"$uri","details":[],"correlationId":"$correlation_id"}';
+    }
+}
