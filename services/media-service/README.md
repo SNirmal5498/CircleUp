@@ -80,6 +80,20 @@ Full request/response schemas are documented in [docs/api-contracts/media-servic
 
 ---
 
+## Local End-to-End Testing (`local-dev` Profile)
+
+> **WARNING — TEST-ONLY MODE:** Never enable `local-dev` in production or shared staging environments. Under `local-dev`, `LocalDevGroupMembershipClient` returns `true` for all group membership checks so you can test PostgreSQL, MinIO presigned uploads/downloads, and JWT/ownership rules before Agent 2's Group Service is integrated. The default profile remains fail-closed (`PendingGroupMembershipClient` → `503`).
+
+To enable `local-dev` in Docker, pass `SPRING_PROFILES_ACTIVE=local-dev`:
+
+```powershell
+docker run --rm --name circleup-media-service `
+  -e "SPRING_PROFILES_ACTIVE=local-dev" `
+  ...
+```
+
+---
+
 ## Build & Test
 
 Tests run against an in-memory H2 database in `MODE=PostgreSQL` (`application-test.properties`) with mocked Group Service and MinIO boundaries—no running PostgreSQL or MinIO server is required.
