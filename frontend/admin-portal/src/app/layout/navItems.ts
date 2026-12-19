@@ -9,7 +9,7 @@ export interface PlannedAdminFeatureSlot {
 }
 
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
-  { label: 'Admin Dashboard', to: '/' },
+  { label: 'Admin Dashboard', to: '/dashboard' },
   { label: 'Admin Console', to: '/console' },
 ];
 

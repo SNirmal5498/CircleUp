@@ -4,7 +4,7 @@ export interface ApiErrorDetail {
 }
 
 /**
- * Proposed CircleUp error response envelope (pending final backend contract sign-off).
+ * Standardized CircleUp API error response aligned with ADR 0001 Section 7.2.
  */
 export interface ApiErrorResponse {
   timestamp?: string;

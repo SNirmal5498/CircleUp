@@ -1,0 +1,20 @@
+FROM nginxinc/nginx-unprivileged:1.27-alpine
+
+ENV NGINX_ENVSUBST_OUTPUT_DIR=/tmp/conf.d \
+    NGINX_ENVSUBST_FILTER=^AUTH_UPSTREAM_HOST$
+
+USER root
+
+RUN rm -f /etc/nginx/conf.d/default.conf \
+    && printf '#!/bin/sh\nif [ -z "${AUTH_UPSTREAM_HOST:-}" ]; then\n    export AUTH_UPSTREAM_HOST=circleup-auth\nfi\nmkdir -p /tmp/conf.d\n' > /docker-entrypoint.d/05-auth-upstream-default.envsh \
+    && chmod 0755 /docker-entrypoint.d/05-auth-upstream-default.envsh
+
+COPY --chown=101:101 nginx.conf /etc/nginx/nginx.conf
+COPY --chown=101:101 conf.d/default.conf.template /etc/nginx/templates/default.conf.template
+
+USER 101:101
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["curl", "-fsS", "http://localhost:8080/health"]
