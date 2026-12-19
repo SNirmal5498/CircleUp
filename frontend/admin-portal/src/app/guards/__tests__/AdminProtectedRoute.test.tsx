@@ -1,16 +1,20 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as portalRedirect from '../../../features/auth/utils/portalRedirect';
 import { AdminAuthProvider } from '../../providers/AdminAuthProvider';
 import { AdminProtectedRoute } from '../AdminProtectedRoute';
 
 describe('AdminProtectedRoute', () => {
-  it('redirects unauthenticated users to /unauthorized', () => {
+  it('redirects unauthenticated users to the central CircleUp login page with next path', async () => {
+    const redirectSpy = vi
+      .spyOn(portalRedirect, 'redirectToMainLogin')
+      .mockImplementation(() => undefined);
+
     render(
       <MemoryRouter initialEntries={['/console']}>
         <AdminAuthProvider>
           <Routes>
-            <Route path="/unauthorized" element={<div>Admin Unauthorized View</div>} />
             <Route element={<AdminProtectedRoute />}>
               <Route path="/console" element={<div>Admin Console Content</div>} />
             </Route>
@@ -19,8 +23,12 @@ describe('AdminProtectedRoute', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Admin Unauthorized View')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(redirectSpy).toHaveBeenCalledWith(portalRedirect.buildCentralLoginUrl('/console'));
+    });
     expect(screen.queryByText('Admin Console Content')).not.toBeInTheDocument();
+    expect(screen.getByText('Redirecting to Sign In')).toBeInTheDocument();
+    redirectSpy.mockRestore();
   });
 
   it('redirects authenticated non-admin users (missing ROLE_ADMIN) to /unauthorized', () => {

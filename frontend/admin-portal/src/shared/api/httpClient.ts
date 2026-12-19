@@ -7,6 +7,16 @@ import axios, {
 import { normalizeApiError } from './apiError';
 import { adminTokenStorage, type TokenStorage } from '../auth/tokenStorage';
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /**
+     * When true, a 401 response will not clear token storage or trigger the unauthorized handler.
+     * Used for POST /api/auth/login where 401 indicates invalid credentials rather than session expiry.
+     */
+    skipAuthHandler?: boolean;
+  }
+}
+
 export interface HttpClientOptions {
   baseURL?: string;
   timeoutMs?: number;
@@ -17,9 +27,32 @@ export interface HttpClientOptions {
 
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
+  skipAuthHandler?: boolean;
 }
 
 const DEFAULT_API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+
+type UnauthorizedListener = () => void;
+type RefreshHandler = () => Promise<string | null>;
+
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+let registeredRefreshHandler: RefreshHandler | null = null;
+
+export function registerUnauthorizedHandler(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+export function registerRefreshHandler(handler: RefreshHandler): () => void {
+  registeredRefreshHandler = handler;
+  return () => {
+    if (registeredRefreshHandler === handler) {
+      registeredRefreshHandler = null;
+    }
+  };
+}
 
 export function createHttpClient(options: HttpClientOptions = {}): AxiosInstance {
   const storage = options.storage ?? adminTokenStorage;
@@ -28,15 +61,19 @@ export function createHttpClient(options: HttpClientOptions = {}): AxiosInstance
   const client = axios.create({
     baseURL: options.baseURL ?? DEFAULT_API_BASE_URL,
     timeout: options.timeoutMs ?? 15_000,
+    withCredentials: true,
     headers: {
       'Content-Type': 'application/json',
     },
   });
 
   client.interceptors.request.use((config) => {
-    const token = storage.getAccessToken();
-    if (token) {
-      config.headers.set('Authorization', `Bearer ${token}`);
+    const requestConfig = config as RetryableRequestConfig;
+    if (!requestConfig.skipAuthHandler) {
+      const token = storage.getAccessToken();
+      if (token) {
+        config.headers.set('Authorization', `Bearer ${token}`);
+      }
     }
     return config;
   });
@@ -47,7 +84,12 @@ export function createHttpClient(options: HttpClientOptions = {}): AxiosInstance
       const originalRequest = error.config as RetryableRequestConfig | undefined;
       const status = error.response?.status;
 
-      if (status === 401 && originalRequest && !originalRequest._retry) {
+      if (
+        status === 401 &&
+        originalRequest &&
+        !originalRequest._retry &&
+        !originalRequest.skipAuthHandler
+      ) {
         if (options.refreshAccessToken) {
           originalRequest._retry = true;
           try {
@@ -78,4 +120,10 @@ export function createHttpClient(options: HttpClientOptions = {}): AxiosInstance
   return client;
 }
 
-export const httpClient = createHttpClient();
+export const httpClient = createHttpClient({
+  refreshAccessToken: () =>
+    registeredRefreshHandler ? registeredRefreshHandler() : Promise.resolve(null),
+  onUnauthorized: () => {
+    unauthorizedListeners.forEach((listener) => listener());
+  },
+});

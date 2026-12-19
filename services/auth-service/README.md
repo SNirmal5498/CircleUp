@@ -17,8 +17,10 @@ When running locally on port `8081`:
 
 | Method & Path | Auth | Description |
 | :--- | :--- | :--- |
-| `POST /api/auth/register` | Public | Registers a new member (`ROLE_USER`), hashes password with BCrypt, and returns `201 Created` with `AuthResponse`. Errors: `400`, `409`, `429`, `503`. |
-| `POST /api/auth/login` | Public | Authenticates an existing member and returns `200 OK` with `AuthResponse`. Errors: `400`, `401`, `403`, `429`, `503`. |
+| `POST /api/auth/register` | Public | Registers a new member (`ROLE_USER`), hashes password with BCrypt, returns `201 Created` with `AuthResponse`, and sets the `HttpOnly` refresh cookie. Errors: `400`, `409`, `429`, `503`. |
+| `POST /api/auth/login` | Public | Authenticates an existing member, returns `200 OK` with `AuthResponse`, and sets the `HttpOnly` refresh cookie. Errors: `400`, `401`, `403`, `429`, `503`. |
+| `POST /api/auth/refresh` | Refresh Cookie | Validates and atomically rotates the `HttpOnly` refresh cookie in Redis (with family-wide reuse detection), reloads current user role/status from PostgreSQL, and returns `200 OK` with a fresh `AuthResponse`. Enforces `Origin`/`Referer` allowlist. Errors: `401`, `403`, `429`, `503`. |
+| `POST /api/auth/logout` | Refresh Cookie (optional) | Revokes the session family in Redis (when present), clears the `HttpOnly` refresh cookie (`Max-Age=0`), and returns `204 No Content`. Idempotent. Errors: `403`, `503`. |
 | `GET /api/auth/me` | Bearer JWT | Returns `200 OK` with the authenticated user's `id` and `roles` extracted from the verified JWT. Errors: `401`. |
 | `GET /actuator/health` | Public | Health/liveness/readiness probe. |
 
@@ -86,6 +88,27 @@ For local non-test runs (`mvn spring-boot:run`), values may be exported in the s
 | `REDIS_HOST` / `REDIS_PORT` | **Yes (non-test)** | Redis host and port for distributed rate limiting (defaults to `localhost:6379`). |
 | `REDIS_USERNAME` / `REDIS_PASSWORD` | Optional / Prod | Redis ACL username and password (never hardcode secrets). |
 | `REDIS_SSL_ENABLED` | Optional | Enables TLS for Redis connections (defaults to `false`). |
+| `AUTH_REFRESH_TOKEN_ENABLED` | Optional | Enables Redis-backed opaque rotating refresh tokens and HttpOnly cookies (defaults to `true`). |
+| `AUTH_REFRESH_COOKIE_NAME` | Optional | Refresh cookie name (defaults to `circleup_refresh_token`). |
+| `AUTH_REFRESH_COOKIE_PATH` | Optional | Refresh cookie path (defaults to `/api/auth`). |
+| `AUTH_REFRESH_COOKIE_SAMESITE` | Optional | Cookie `SameSite` attribute (defaults to `Lax`). |
+| `AUTH_REFRESH_COOKIE_SECURE` | Optional | Cookie `Secure` flag. **Defaults to `true`** (HTTPS production). Set `false` only for local plain-HTTP development. |
+| `AUTH_REFRESH_TOKEN_EXPIRATION` | Optional | Refresh session lifetime (defaults to `7d`). |
+| `AUTH_ALLOWED_ORIGINS` | Optional | Comma-separated allowed `Origin`/`Referer` values for cookie-authenticated `POST /api/auth/refresh` and `/logout`. |
+| `AUTH_RATE_LIMIT_REFRESH_MAX_REQUESTS` | Optional | Max `POST /api/auth/refresh` requests per IP window (defaults to `30` per `1m`). |
+| `AUTH_BOOTSTRAP_ADMIN_ENABLED` | Optional | Opt-in startup provisioning for the initial `ROLE_ADMIN` account (defaults to `false`). |
+| `AUTH_BOOTSTRAP_ADMIN_EMAIL` | If bootstrap enabled | Email for the initial `ROLE_ADMIN` account (never hardcoded). |
+| `AUTH_BOOTSTRAP_ADMIN_PASSWORD` | If bootstrap enabled | Password for the initial `ROLE_ADMIN` account (`>= 12` chars, `<= 72` UTF-8 bytes; BCrypt hashed). |
+
+### Local HTTP vs Production HTTPS Cookie Guidance
+* **Production (HTTPS):** Keep `AUTH_REFRESH_COOKIE_SECURE=true`, `AUTH_REFRESH_COOKIE_SAMESITE=Lax`, `AUTH_REFRESH_COOKIE_PATH=/api/auth`, and set `AUTH_ALLOWED_ORIGINS` to the exact production portal origins.
+* **Local Development (HTTP):** When running Auth Service over plain HTTP without TLS (e.g., `http://localhost:8082` behind Vite dev proxy), set `AUTH_REFRESH_COOKIE_SECURE=false` so cookies are sent reliably over HTTP. Note that `localhost:5173` and `localhost:5174` share host-scoped cookies in the same browser profile—test Member Web and Admin Portal in separate browser profiles or incognito windows when testing simultaneously.
+
+### Initial `ROLE_ADMIN` Bootstrap Procedure
+Public registration (`POST /api/auth/register`) **always** creates `ROLE_USER` accounts. There is no public admin promotion endpoint. To provision the first administrator:
+1. Supply `AUTH_BOOTSTRAP_ADMIN_ENABLED=true`, `AUTH_BOOTSTRAP_ADMIN_EMAIL`, and `AUTH_BOOTSTRAP_ADMIN_PASSWORD` (12–72 UTF-8 bytes) via environment variables / secret manager—never commit them.
+2. Start Auth Service once. `AdminBootstrapService` creates the `ROLE_ADMIN` record idempotently with a BCrypt hash. It skips safely if the admin already exists, handles concurrent startup races cleanly, and refuses to auto-promote an existing `ROLE_USER`.
+3. Set `AUTH_BOOTSTRAP_ADMIN_ENABLED=false` and remove the bootstrap password variable after provisioning.
 
 ---
 

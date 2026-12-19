@@ -26,7 +26,12 @@ import org.springframework.security.web.context.SecurityContextHolderFilter;
  */
 @Configuration
 @EnableWebSecurity
-@EnableConfigurationProperties({JwtProperties.class, RateLimitProperties.class})
+@EnableConfigurationProperties({
+		JwtProperties.class,
+		RateLimitProperties.class,
+		RefreshTokenProperties.class,
+		AdminBootstrapProperties.class
+})
 public class SecurityConfig {
 
 	private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -74,7 +79,13 @@ public class SecurityConfig {
 					if (swaggerUiEnabled) {
 						auth.requestMatchers("/swagger-ui.html", "/swagger-ui/**").permitAll();
 					}
-					auth.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll();
+					auth.requestMatchers(
+							HttpMethod.POST,
+							"/api/auth/register",
+							"/api/auth/login",
+							"/api/auth/refresh",
+							"/api/auth/logout"
+					).permitAll();
 					auth.anyRequest().authenticated();
 				})
 				.addFilterBefore(correlationIdFilter, SecurityContextHolderFilter.class)

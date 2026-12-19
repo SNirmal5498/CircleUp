@@ -5,11 +5,12 @@ import { AuthProvider } from '../../providers/AuthProvider';
 import { ProtectedRoute } from '../ProtectedRoute';
 
 describe('ProtectedRoute', () => {
-  it('redirects unauthenticated users to /unauthorized', () => {
+  it('redirects unauthenticated users to /login', () => {
     render(
       <MemoryRouter initialEntries={['/workspace']}>
         <AuthProvider>
           <Routes>
+            <Route path="/login" element={<div>Login View</div>} />
             <Route path="/unauthorized" element={<div>Unauthorized View</div>} />
             <Route element={<ProtectedRoute />}>
               <Route path="/workspace" element={<div>Protected Content</div>} />
@@ -19,7 +20,7 @@ describe('ProtectedRoute', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Unauthorized View')).toBeInTheDocument();
+    expect(screen.getByText('Login View')).toBeInTheDocument();
     expect(screen.queryByText('Protected Content')).not.toBeInTheDocument();
   });
 

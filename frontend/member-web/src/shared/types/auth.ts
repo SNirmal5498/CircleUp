@@ -13,6 +13,31 @@ export interface AuthSession {
   accessToken: string;
 }
 
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface RegisterRequest {
+  email: string;
+  password: string;
+}
+
+export interface AuthResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresInSeconds: number;
+  user: AuthUser;
+}
+
+/**
+ * Response from GET /api/auth/me (derived from verified JWT SecurityContext).
+ */
+export interface CurrentUserResponse {
+  id: string;
+  roles: Role[];
+}
+
 export interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
@@ -20,4 +45,5 @@ export interface AuthContextValue {
   hasRole: (role: Role) => boolean;
   setSession: (session: AuthSession) => void;
   clearSession: () => void;
+  logout: () => Promise<void>;
 }
