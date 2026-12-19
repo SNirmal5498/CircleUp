@@ -70,4 +70,74 @@ describe('httpClient', () => {
     expect(storage.getAccessToken()).toBeNull();
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
+
+  it('skips clearing token and onUnauthorized when skipAuthHandler is true', async () => {
+    const storage = createInMemoryTokenStorage();
+    storage.setAccessToken('existing-token');
+    const onUnauthorized = vi.fn();
+
+    const adapter: AxiosAdapter = async (config) => {
+      throw {
+        isAxiosError: true,
+        config,
+        message: 'Unauthorized',
+        response: {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config,
+          data: {
+            status: 401,
+            code: 'INVALID_CREDENTIALS',
+            message: 'Invalid email or password.',
+          },
+        },
+      };
+    };
+
+    const client = createHttpClient({ storage, onUnauthorized });
+    client.defaults.adapter = adapter;
+
+    await expect(
+      client.post('/auth/login', { email: 'a@b.com', password: 'wrong' }, { skipAuthHandler: true }),
+    ).rejects.toMatchObject({
+      status: 401,
+      code: 'INVALID_CREDENTIALS',
+    } satisfies Partial<ApiClientError>);
+
+    expect(storage.getAccessToken()).toBe('existing-token');
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('extracts Retry-After seconds on 429 responses', async () => {
+    const adapter: AxiosAdapter = async (config) => {
+      throw {
+        isAxiosError: true,
+        config,
+        message: 'Too Many Requests',
+        response: {
+          status: 429,
+          statusText: 'Too Many Requests',
+          headers: { 'retry-after': '120' },
+          config,
+          data: {
+            status: 429,
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: 'Too many requests.',
+            correlationId: 'corr-429',
+          },
+        },
+      };
+    };
+
+    const client = createHttpClient();
+    client.defaults.adapter = adapter;
+
+    await expect(client.post('/auth/login', {})).rejects.toMatchObject({
+      status: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSeconds: 120,
+      correlationId: 'corr-429',
+    } satisfies Partial<ApiClientError>);
+  });
 });

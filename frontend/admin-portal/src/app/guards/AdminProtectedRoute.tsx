@@ -1,34 +1,52 @@
+import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import {
+  buildCentralLoginUrl,
+  redirectToMainLogin,
+} from '../../features/auth/utils/portalRedirect';
 import { StatusNotice } from '../../shared/components/StatusNotice';
 import { useAdminAuth } from '../providers/adminAuthContext';
 
-interface AdminProtectedRouteProps {
-  redirectTo?: string;
-}
-
 /**
  * Client-side admin guard requiring ROLE_ADMIN for navigation UX only.
+ * Unauthenticated visitors are redirected to the central CircleUp login page.
  * Backend services remain solely responsible for enforcing administrative permissions.
  */
-export function AdminProtectedRoute({
-  redirectTo = '/unauthorized',
-}: AdminProtectedRouteProps) {
+export function AdminProtectedRoute() {
   const { status, isAuthenticated, isAdmin } = useAdminAuth();
   const location = useLocation();
+  const centralLoginUrl = buildCentralLoginUrl(location.pathname);
+
+  useEffect(() => {
+    if (status !== 'loading' && !isAuthenticated) {
+      redirectToMainLogin(centralLoginUrl);
+    }
+  }, [status, isAuthenticated, centralLoginUrl]);
 
   if (status === 'loading') {
     return (
-      <div className="cu-content">
+      <main className="cu-auth-page">
         <StatusNotice
           title="Checking admin session"
           message="Verifying administrator session state..."
         />
-      </div>
+      </main>
     );
   }
 
-  if (!isAuthenticated || !isAdmin) {
-    return <Navigate to={redirectTo} replace state={{ from: location.pathname }} />;
+  if (!isAuthenticated) {
+    return (
+      <main className="cu-auth-page">
+        <StatusNotice
+          title="Redirecting to Sign In"
+          message="Please sign in through the central CircleUp authentication page."
+        />
+      </main>
+    );
+  }
+
+  if (!isAdmin) {
+    return <Navigate to="/unauthorized" replace state={{ from: location.pathname }} />;
   }
 
   return <Outlet />;

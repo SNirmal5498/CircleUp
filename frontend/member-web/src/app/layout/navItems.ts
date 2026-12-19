@@ -1,26 +1,55 @@
+export type NavIconKey =
+  | 'home'
+  | 'workspace'
+  | 'profile'
+  | 'groups'
+  | 'invitations'
+  | 'expenses'
+  | 'events'
+  | 'media'
+  | 'location'
+  | 'notifications'
+  | 'calls';
+
 export interface RegisteredNavItem {
   label: string;
   to: string;
+  icon: NavIconKey;
 }
 
-export interface PlannedFeatureSlot {
+export interface UpcomingNavItem {
   label: string;
-  owner: string;
+  icon: NavIconKey;
+}
+
+export interface UpcomingNavGroup {
+  section: string;
+  items: UpcomingNavItem[];
 }
 
 export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
-  { label: 'Dashboard', to: '/' },
-  { label: 'Member Workspace', to: '/workspace' },
+  { label: 'Dashboard', to: '/dashboard', icon: 'home' },
+  { label: 'Member Workspace', to: '/workspace', icon: 'workspace' },
 ];
 
-export const PLANNED_FEATURE_SLOTS: PlannedFeatureSlot[] = [
-  { label: 'Profile', owner: 'Agent 2' },
-  { label: 'Groups', owner: 'Agent 2' },
-  { label: 'Invitations', owner: 'Agent 2' },
-  { label: 'Expenses', owner: 'Agent 3' },
-  { label: 'Events', owner: 'Agent 3' },
-  { label: 'Media', owner: 'Agent 4' },
-  { label: 'Location', owner: 'Agent 4' },
-  { label: 'Notifications', owner: 'Agent 4' },
-  { label: 'Calls', owner: 'Agent 4' },
+export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [
+  {
+    section: 'Social',
+    items: [
+      { label: 'Profile', icon: 'profile' },
+      { label: 'Groups', icon: 'groups' },
+      { label: 'Invitations', icon: 'invitations' },
+      { label: 'Events', icon: 'events' },
+    ],
+  },
+  {
+    section: 'Shared Life',
+    items: [
+      { label: 'Expenses', icon: 'expenses' },
+      { label: 'Media', icon: 'media' },
+      { label: 'Location', icon: 'location' },
+      { label: 'Notifications', icon: 'notifications' },
+      { label: 'Calls', icon: 'calls' },
+    ],
+  },
 ];
