@@ -6,5 +6,6 @@ package com.circleup.expense.domain;
 public enum SplitType {
 	EQUAL,
 	FIXED,
-	PERCENTAGE
+	PERCENTAGE,
+	CUSTOM
 }

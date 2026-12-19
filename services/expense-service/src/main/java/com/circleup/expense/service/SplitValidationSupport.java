@@ -4,6 +4,7 @@ import com.circleup.expense.domain.ExpenseSplit;
 import com.circleup.expense.domain.MoneyPolicy;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -45,6 +46,52 @@ final class SplitValidationSupport {
 				throw new IllegalArgumentException("Duplicate participant user ID: " + userId);
 			}
 		}
+	}
+
+	static <T> List<ExpenseSplit> calculateManualAmountSplits(
+			BigDecimal totalAmount,
+			UUID paidByUserId,
+			List<T> allocations,
+			Function<T, UUID> userIdExtractor,
+			Function<T, BigDecimal> amountExtractor,
+			String amountLabel) {
+		Objects.requireNonNull(paidByUserId, "Paid by user ID must not be null");
+		BigDecimal normalizedTotal = requirePositiveTotal(totalAmount);
+		requireUniqueParticipants(allocations, userIdExtractor);
+
+		List<BigDecimal> normalizedAmounts = new ArrayList<>(allocations.size());
+		for (T allocation : allocations) {
+			BigDecimal rawAmount = amountExtractor.apply(allocation);
+			if (rawAmount == null) {
+				throw new IllegalArgumentException(amountLabel + " must not be null");
+			}
+			BigDecimal normalizedShare = MoneyPolicy.round(rawAmount);
+			if (normalizedShare.compareTo(BigDecimal.ZERO) < 0) {
+				throw new IllegalArgumentException(amountLabel + " must not be negative");
+			}
+			normalizedAmounts.add(normalizedShare);
+		}
+
+		BigDecimal allocatedSum = MoneyPolicy.sum(normalizedAmounts);
+		if (allocatedSum.compareTo(normalizedTotal) != 0) {
+			throw new IllegalArgumentException(
+					"Sum of " + amountLabel.toLowerCase() + "s (" + allocatedSum
+							+ ") must equal total amount (" + normalizedTotal + ")"
+			);
+		}
+
+		List<ExpenseSplit> splits = new ArrayList<>(allocations.size());
+		for (int i = 0; i < allocations.size(); i++) {
+			UUID participantId = userIdExtractor.apply(allocations.get(i));
+			splits.add(createSplit(
+					participantId,
+					normalizedAmounts.get(i),
+					paidByUserId,
+					normalizedTotal,
+					null
+			));
+		}
+		return splits;
 	}
 
 	static ExpenseSplit createSplit(
