@@ -34,6 +34,10 @@ public class RateLimitProperties {
 
 	@Valid
 	@NotNull
+	private EndpointLimit refresh = new EndpointLimit(30, Duration.ofMinutes(1));
+
+	@Valid
+	@NotNull
 	private BruteForceConfig bruteForce = new BruteForceConfig();
 
 	public boolean isEnabled() {
@@ -87,6 +91,14 @@ public class RateLimitProperties {
 
 	public void setRegister(EndpointLimit register) {
 		this.register = register;
+	}
+
+	public EndpointLimit getRefresh() {
+		return refresh;
+	}
+
+	public void setRefresh(EndpointLimit refresh) {
+		this.refresh = refresh;
 	}
 
 	public BruteForceConfig getBruteForce() {

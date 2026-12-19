@@ -109,6 +109,51 @@ public class GlobalExceptionHandler {
 		);
 	}
 
+	@ExceptionHandler(InvalidRefreshTokenException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidRefreshToken(
+			InvalidRefreshTokenException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.UNAUTHORIZED,
+				InvalidRefreshTokenException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(ForbiddenOriginException.class)
+	public ResponseEntity<ApiErrorResponse> handleForbiddenOrigin(
+			ForbiddenOriginException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.FORBIDDEN,
+				ForbiddenOriginException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(RefreshTokenServiceUnavailableException.class)
+	public ResponseEntity<ApiErrorResponse> handleRefreshTokenUnavailable(
+			RefreshTokenServiceUnavailableException ex,
+			HttpServletRequest request
+	) {
+		ApiErrorResponse body = errorResponseFactory.create(
+				HttpStatus.SERVICE_UNAVAILABLE,
+				RefreshTokenServiceUnavailableException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+				.body(body);
+	}
+
 	@ExceptionHandler(RateLimitExceededException.class)
 	public ResponseEntity<ApiErrorResponse> handleRateLimitExceeded(
 			RateLimitExceededException ex,

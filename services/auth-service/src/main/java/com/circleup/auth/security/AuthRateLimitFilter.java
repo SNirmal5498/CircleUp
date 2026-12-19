@@ -26,6 +26,7 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 	public static final String RATE_LIMIT_EXCEEDED_CODE = "RATE_LIMIT_EXCEEDED";
 	private static final String LOGIN_PATH = "/api/auth/login";
 	private static final String REGISTER_PATH = "/api/auth/register";
+	private static final String REFRESH_PATH = "/api/auth/refresh";
 	private static final String TOO_MANY_REQUESTS_MESSAGE = "Too many requests. Please try again later.";
 	private static final Logger log = LoggerFactory.getLogger(AuthRateLimitFilter.class);
 
@@ -67,6 +68,9 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 		} else if (REGISTER_PATH.equals(path)) {
 			endpointLimit = properties.getRegister();
 			bucketPrefix = "register";
+		} else if (REFRESH_PATH.equals(path)) {
+			endpointLimit = properties.getRefresh();
+			bucketPrefix = "refresh";
 		} else {
 			filterChain.doFilter(request, response);
 			return;
