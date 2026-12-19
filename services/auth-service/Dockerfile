@@ -1,0 +1,30 @@
+
+# Stage 1: Build the application
+FROM maven:3.9-eclipse-temurin-21 AS build
+
+WORKDIR /app
+
+COPY pom.xml .
+RUN mvn -B dependency:resolve
+
+COPY src ./src
+RUN mvn -B clean package -DskipTests
+
+# Stage 2: Run the application
+FROM eclipse-temurin:21-jre
+
+WORKDIR /app
+
+RUN groupadd --system --gid 10001 appgroup \
+    && useradd --system --uid 10001 --gid appgroup --no-create-home --shell /usr/sbin/nologin appuser
+
+COPY --from=build --chown=10001:10001 /app/target/auth-service-*.jar /app/app.jar
+
+USER 10001:10001
+
+EXPOSE 8081
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD ["curl", "-fsS", "http://localhost:8081/actuator/health"]
+
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]

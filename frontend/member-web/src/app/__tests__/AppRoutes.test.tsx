@@ -5,7 +5,7 @@ import { AuthProvider } from '../providers/AuthProvider';
 import { AppRoutes } from '../routes';
 
 describe('Member Web AppRoutes', () => {
-  it('renders the placeholder dashboard on /', () => {
+  it('redirects unauthenticated visitors on / to the unified /login entry page', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <AuthProvider>
@@ -14,7 +14,28 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: 'CircleUp Member Dashboard' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sign in to CircleUp' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Authentication mode' })).toBeInTheDocument();
+  });
+
+  it('redirects authenticated ROLE_USER visitors on / to /dashboard', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider
+          initialSession={{
+            accessToken: 'member-jwt',
+            user: { id: 'u-1', email: 'member@circleup.test', roles: ['ROLE_USER'] },
+          }}
+        >
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'My Groups' })).toBeInTheDocument();
+    expect(screen.queryByText(/Agent 2/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sprint 3/i)).not.toBeInTheDocument();
   });
 
   it('renders NotFoundPage for unknown routes', () => {

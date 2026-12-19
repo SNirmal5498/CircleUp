@@ -5,7 +5,7 @@ import { AppRoutes } from './routes';
 export function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
+      <AuthProvider bootstrapSession>
         <AppRoutes />
       </AuthProvider>
     </BrowserRouter>

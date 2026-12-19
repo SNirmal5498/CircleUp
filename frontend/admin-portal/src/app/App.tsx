@@ -5,7 +5,7 @@ import { AdminRoutes } from './routes';
 export function App() {
   return (
     <BrowserRouter>
-      <AdminAuthProvider>
+      <AdminAuthProvider bootstrapSession>
         <AdminRoutes />
       </AdminAuthProvider>
     </BrowserRouter>
