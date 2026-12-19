@@ -83,6 +83,26 @@ class UserServiceTest {
     }
 
     @Test
+    void createUserUsesExplicitAuthUserIdAndIsIdempotent() {
+        User existing = storedUser("auth-uuid-1", "Alice", "alice@example.com");
+        when(userRepository.findById("auth-uuid-1"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(existing));
+        when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserResponseDTO first = userService.createUser(new UserCreateRequestDTO(
+                "auth-uuid-1", "Alice", "alice@example.com", null, null));
+        UserResponseDTO second = userService.createUser(new UserCreateRequestDTO(
+                "auth-uuid-1", "Alice", "alice@example.com", null, null));
+
+        assertEquals("auth-uuid-1", first.userId());
+        assertEquals("auth-uuid-1", second.userId());
+        verify(userRepository).save(any(User.class));
+    }
+
+    @Test
     void createUserRejectsEmailAlreadyStored() {
         when(userRepository.findByEmail("dup@example.com"))
                 .thenReturn(Optional.of(storedUser("u9", "Dup", "dup@example.com")));

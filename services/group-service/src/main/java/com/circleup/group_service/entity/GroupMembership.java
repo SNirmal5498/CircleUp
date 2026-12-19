@@ -11,7 +11,7 @@ import jakarta.persistence.Table;
  * ("OWNER" or "MEMBER").
  */
 @Entity
-@Table(name = "group_memberships")
+@Table(name = "group_memberships", schema = "group_service")
 public class GroupMembership {
 
     @Id

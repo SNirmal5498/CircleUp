@@ -27,6 +27,7 @@ public class JwtService {
 
 	private static final String CLAIM_ROLES = "roles";
 	private static final String CLAIM_TOKEN_TYPE = "tokenType";
+	private static final String CLAIM_TOKEN_VERSION = "ver";
 	private static final String TOKEN_TYPE_ACCESS = "ACCESS";
 
 	private final JwtProperties jwtProperties;
@@ -59,6 +60,13 @@ public class JwtService {
 	 * Generates a signed access token containing only non-sensitive identity/authorization claims.
 	 */
 	public String generateAccessToken(String subject, List<String> roles) {
+		return generateAccessToken(subject, roles, 0L);
+	}
+
+	/**
+	 * Generates a signed access token carrying the user's current security token version for instant revocation.
+	 */
+	public String generateAccessToken(String subject, List<String> roles, long tokenVersion) {
 		if (subject == null || subject.isBlank()) {
 			throw new IllegalArgumentException("Token subject must not be blank.");
 		}
@@ -73,6 +81,7 @@ public class JwtService {
 				.subject(subject)
 				.claim(CLAIM_TOKEN_TYPE, TOKEN_TYPE_ACCESS)
 				.claim(CLAIM_ROLES, normalizedRoles)
+				.claim(CLAIM_TOKEN_VERSION, tokenVersion)
 				.issuedAt(Date.from(issuedAt))
 				.expiration(Date.from(expiresAt))
 				.signWith(signingKey, Jwts.SIG.HS256)
@@ -115,6 +124,21 @@ public class JwtService {
 				.map(String.class::cast)
 				.filter(role -> !role.isBlank())
 				.toList();
+	}
+
+	/**
+	 * Extracts the per-user token version claim from parsed JWT claims, or null if missing/invalid.
+	 */
+	public static Long extractTokenVersion(Claims claims) {
+		if (claims == null) {
+			return null;
+		}
+		Object raw = claims.get(CLAIM_TOKEN_VERSION);
+		if (raw instanceof Number number) {
+			long version = number.longValue();
+			return version >= 0 ? version : null;
+		}
+		return null;
 	}
 
 	/**

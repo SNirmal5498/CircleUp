@@ -71,7 +71,7 @@ class AuthServiceTest {
 			ReflectionTestUtils.setField(user, "id", generatedId);
 			return user;
 		});
-		when(jwtService.generateAccessToken(generatedId.toString(), List.of("ROLE_USER")))
+		when(jwtService.generateAccessToken(generatedId.toString(), List.of("ROLE_USER"), 0L))
 				.thenReturn("generated-jwt-token");
 
 		AuthResponse response = authService.register(
@@ -133,7 +133,7 @@ class AuthServiceTest {
 
 		when(authUserRepository.findByEmailIgnoreCase("member@circleup.local"))
 				.thenReturn(Optional.of(user));
-		when(jwtService.generateAccessToken(eq(userId.toString()), eq(List.of("ROLE_USER"))))
+		when(jwtService.generateAccessToken(eq(userId.toString()), eq(List.of("ROLE_USER")), eq(0L)))
 				.thenReturn("login-jwt-token");
 
 		AuthResponse response = authService.login(

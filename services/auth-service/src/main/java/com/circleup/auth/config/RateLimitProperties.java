@@ -38,6 +38,14 @@ public class RateLimitProperties {
 
 	@Valid
 	@NotNull
+	private EndpointLimit resendVerification = new EndpointLimit(3, Duration.ofMinutes(5));
+
+	@Valid
+	@NotNull
+	private EndpointLimit forgotPassword = new EndpointLimit(3, Duration.ofMinutes(15));
+
+	@Valid
+	@NotNull
 	private BruteForceConfig bruteForce = new BruteForceConfig();
 
 	public boolean isEnabled() {
@@ -99,6 +107,22 @@ public class RateLimitProperties {
 
 	public void setRefresh(EndpointLimit refresh) {
 		this.refresh = refresh;
+	}
+
+	public EndpointLimit getResendVerification() {
+		return resendVerification;
+	}
+
+	public void setResendVerification(EndpointLimit resendVerification) {
+		this.resendVerification = resendVerification;
+	}
+
+	public EndpointLimit getForgotPassword() {
+		return forgotPassword;
+	}
+
+	public void setForgotPassword(EndpointLimit forgotPassword) {
+		this.forgotPassword = forgotPassword;
 	}
 
 	public BruteForceConfig getBruteForce() {

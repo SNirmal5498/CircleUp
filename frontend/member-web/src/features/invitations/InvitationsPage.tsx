@@ -43,6 +43,8 @@ export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPage
       error: '',
     })),
   );
+  const [listLoading, setListLoading] = useState<boolean>(invitationIds.length === 0);
+  const [listError, setListError] = useState<string>('');
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>('');
   const [actionError, setActionError] = useState<string>('');
@@ -51,6 +53,38 @@ export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPage
     let cancelled = false;
 
     const loadAll = async () => {
+      if (invitationIds.length === 0) {
+        setListLoading(true);
+        setListError('');
+        try {
+          const listed = await invitationsApi.listInvitationsForUser(actingUserId);
+          if (!cancelled) {
+            setEntries(
+              listed.map((invitation) => ({
+                invitationId: invitation.invitationId,
+                state: 'ready' as EntryState,
+                invitation,
+                error: '',
+              })),
+            );
+          }
+        } catch (error) {
+          if (!cancelled) {
+            setEntries([]);
+            setListError(
+              error instanceof Error ? error.message : 'Unable to load invitations.',
+            );
+          }
+        } finally {
+          if (!cancelled) {
+            setListLoading(false);
+          }
+        }
+        return;
+      }
+
+      setListLoading(false);
+      setListError('');
       const results = await Promise.all(
         invitationIds.map(async (invitationId): Promise<InvitationEntry> => {
           try {
@@ -77,7 +111,7 @@ export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPage
     return () => {
       cancelled = true;
     };
-  }, [invitationIds]);
+  }, [invitationIds, actingUserId]);
 
   function applyUpdatedInvitation(updated: Invitation) {
     setEntries((previous) =>
@@ -128,7 +162,13 @@ export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPage
         <StatusNotice title="Could not update invitation" message={actionError} tone="danger" />
       ) : null}
 
-      {hasAnyEntry ? (
+      {listError ? (
+        <StatusNotice title="Invitations unavailable" message={listError} tone="danger" />
+      ) : null}
+
+      {listLoading ? (
+        <StatusNotice title="Loading invitations" message="Fetching your invitations..." />
+      ) : hasAnyEntry ? (
         <ul className="cu-stack" aria-label="Invitations">
           {entries.map((entry) => (
             <li key={entry.invitationId}>
@@ -165,13 +205,13 @@ export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPage
             </li>
           ))}
         </ul>
-      ) : (
+      ) : !listError ? (
         <EmptyState
           icon={<MailIcon size={20} />}
-          title="No invitations loaded"
-          description="Group invitations will appear here. Automatic listing requires a Group Service endpoint that returns invitations for the signed-in member; it is a planned backend follow-up."
+          title="No invitations yet"
+          description="You do not have any group invitations right now."
         />
-      )}
+      ) : null}
     </div>
   );
 }

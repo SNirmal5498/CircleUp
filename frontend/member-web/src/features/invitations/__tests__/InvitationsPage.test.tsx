@@ -124,14 +124,28 @@ describe('InvitationsPage', () => {
     expect(await screen.findByText('Group g2')).toBeInTheDocument();
   });
 
-  it('renders the honest empty state when no invitation ids are provided', async () => {
+  it('automatically lists invitations for the signed-in user when no ids are provided', async () => {
+    mockedGet.mockResolvedValueOnce(
+      resolvedWith([invitation({ invitationId: 'i10', groupId: 'g10' })]),
+    );
+
     render(<InvitationsPage invitationIds={[]} actingUserId="user-1" />);
 
     await waitFor(() => {
-      expect(screen.getByText('No invitations loaded')).toBeInTheDocument();
+      expect(mockedGet).toHaveBeenCalledWith('/invitations', {
+        params: { inviteeUserId: 'user-1' },
+      });
     });
-    expect(
-      screen.getByText(/Automatic listing requires a Group Service endpoint/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Group g10')).toBeInTheDocument();
+  });
+
+  it('renders an empty state when automatic listing returns no invitations', async () => {
+    mockedGet.mockResolvedValueOnce(resolvedWith([]));
+
+    render(<InvitationsPage invitationIds={[]} actingUserId="user-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('No invitations yet')).toBeInTheDocument();
+    });
   });
 });

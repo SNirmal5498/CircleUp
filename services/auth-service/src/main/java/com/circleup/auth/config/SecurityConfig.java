@@ -10,6 +10,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -26,11 +27,16 @@ import org.springframework.security.web.context.SecurityContextHolderFilter;
  */
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 @EnableConfigurationProperties({
 		JwtProperties.class,
 		RateLimitProperties.class,
 		RefreshTokenProperties.class,
-		AdminBootstrapProperties.class
+		AdminBootstrapProperties.class,
+		EmailVerificationProperties.class,
+		PasswordResetProperties.class,
+		MailProperties.class,
+		UserProfileSyncProperties.class
 })
 public class SecurityConfig {
 
@@ -84,8 +90,13 @@ public class SecurityConfig {
 							"/api/auth/register",
 							"/api/auth/login",
 							"/api/auth/refresh",
-							"/api/auth/logout"
+							"/api/auth/logout",
+							"/api/auth/verify-email",
+							"/api/auth/resend-verification",
+							"/api/auth/forgot-password",
+							"/api/auth/reset-password"
 					).permitAll();
+					auth.requestMatchers("/api/admin/**").hasRole("ADMIN");
 					auth.anyRequest().authenticated();
 				})
 				.addFilterBefore(correlationIdFilter, SecurityContextHolderFilter.class)

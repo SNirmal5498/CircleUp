@@ -1,12 +1,12 @@
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 ENV NGINX_ENVSUBST_OUTPUT_DIR=/tmp/conf.d \
-    NGINX_ENVSUBST_FILTER=^AUTH_UPSTREAM_HOST$
+    NGINX_ENVSUBST_FILTER=^(AUTH|USER|GROUP)_UPSTREAM_HOST$
 
 USER root
 
 RUN rm -f /etc/nginx/conf.d/default.conf \
-    && printf '#!/bin/sh\nif [ -z "${AUTH_UPSTREAM_HOST:-}" ]; then\n    export AUTH_UPSTREAM_HOST=circleup-auth\nfi\nmkdir -p /tmp/conf.d\n' > /docker-entrypoint.d/05-auth-upstream-default.envsh \
+    && printf '#!/bin/sh\nif [ -z "${AUTH_UPSTREAM_HOST:-}" ]; then\n    export AUTH_UPSTREAM_HOST=circleup-auth\nfi\nif [ -z "${USER_UPSTREAM_HOST:-}" ]; then\n    export USER_UPSTREAM_HOST=circleup-user\nfi\nif [ -z "${GROUP_UPSTREAM_HOST:-}" ]; then\n    export GROUP_UPSTREAM_HOST=circleup-group\nfi\nmkdir -p /tmp/conf.d\n' > /docker-entrypoint.d/05-auth-upstream-default.envsh \
     && chmod 0755 /docker-entrypoint.d/05-auth-upstream-default.envsh
 
 COPY --chown=101:101 nginx.conf /etc/nginx/nginx.conf

@@ -1,11 +1,14 @@
 package com.circleup.auth.service;
 
 import com.circleup.auth.config.AdminBootstrapProperties;
+import com.circleup.auth.model.AuthAuditEventType;
+import com.circleup.auth.model.AuthAuditOutcome;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -13,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -34,15 +38,27 @@ public class AdminBootstrapService {
 	private final AdminBootstrapProperties properties;
 	private final AuthUserRepository authUserRepository;
 	private final PasswordEncoder passwordEncoder;
+	private final AuthAuditService auditService;
 
 	public AdminBootstrapService(
 			AdminBootstrapProperties properties,
 			AuthUserRepository authUserRepository,
 			PasswordEncoder passwordEncoder
 	) {
+		this(properties, authUserRepository, passwordEncoder, null);
+	}
+
+	@Autowired
+	public AdminBootstrapService(
+			AdminBootstrapProperties properties,
+			AuthUserRepository authUserRepository,
+			PasswordEncoder passwordEncoder,
+			AuthAuditService auditService
+	) {
 		this.properties = properties;
 		this.authUserRepository = authUserRepository;
 		this.passwordEncoder = passwordEncoder;
+		this.auditService = auditService;
 	}
 
 	/**
@@ -72,8 +88,17 @@ public class AdminBootstrapService {
 		String passwordHash = passwordEncoder.encode(password);
 		AuthUser adminUser = new AuthUser(normalizedEmail, passwordHash, PlatformRole.ROLE_ADMIN);
 		try {
-			authUserRepository.saveAndFlush(adminUser);
+			AuthUser savedAdmin = authUserRepository.saveAndFlush(adminUser);
 			log.info("Admin bootstrap completed: initial ROLE_ADMIN account provisioned.");
+			if (auditService != null) {
+				auditService.record(
+						AuthAuditEventType.ADMIN_BOOTSTRAP_COMPLETED,
+						AuthAuditOutcome.SUCCESS,
+						savedAdmin.getId(),
+						null,
+						Map.of("role", PlatformRole.ROLE_ADMIN.name())
+				);
+			}
 			return BootstrapOutcome.CREATED;
 		} catch (DataIntegrityViolationException ex) {
 			log.info("Admin bootstrap skipped: account was provisioned concurrently by another instance.");

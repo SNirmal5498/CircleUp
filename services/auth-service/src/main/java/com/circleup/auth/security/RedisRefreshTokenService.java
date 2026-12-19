@@ -3,6 +3,7 @@ package com.circleup.auth.security;
 import com.circleup.auth.config.RateLimitProperties;
 import com.circleup.auth.config.RefreshTokenProperties;
 import com.circleup.auth.exception.InvalidRefreshTokenException;
+import com.circleup.auth.exception.RefreshTokenReuseException;
 import com.circleup.auth.exception.RefreshTokenServiceUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +39,7 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 	private static final DefaultRedisScript<String> ROTATE_SCRIPT = createRotateScript();
 	private static final DefaultRedisScript<Long> REVOKE_FAMILY_SCRIPT = createRevokeFamilyScript();
 	private static final DefaultRedisScript<Long> REVOKE_BY_TOKEN_SCRIPT = createRevokeByTokenScript();
+	private static final DefaultRedisScript<Long> REVOKE_ALL_FOR_USER_SCRIPT = createRevokeAllForUserScript();
 
 	private final StringRedisTemplate redisTemplate;
 	private final RefreshTokenProperties properties;
@@ -87,7 +89,7 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 		try {
 			redisTemplate.execute(
 					ISSUE_SCRIPT,
-					List.of(tokenKey(tokenHash), familyKey(familyId)),
+					List.of(tokenKey(tokenHash), familyKey(familyId), userFamiliesKey(userId)),
 					userId.toString(),
 					familyId,
 					String.valueOf(expiresAtMillis),
@@ -141,7 +143,7 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 			String familyId = result.substring("REUSED:".length());
 			log.warn("Refresh token reuse detected; family revoked (familyIdHash={})",
 					RateLimitSupport.sha256Hex(familyId).substring(0, 12));
-			throw new InvalidRefreshTokenException(INVALID_TOKEN_MESSAGE);
+			throw new RefreshTokenReuseException(INVALID_TOKEN_MESSAGE);
 		}
 
 		if (result.startsWith("REVOKED:")) {
@@ -211,6 +213,24 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 		}
 	}
 
+	@Override
+	public void revokeAllForUser(UUID userId) {
+		if (userId == null) {
+			return;
+		}
+		try {
+			redisTemplate.execute(
+					REVOKE_ALL_FOR_USER_SCRIPT,
+					List.of(userFamiliesKey(userId)),
+					keyPrefix()
+			);
+		} catch (DataAccessException ex) {
+			log.error("Redis session store unavailable during revokeAllForUser (error={})",
+					ex.getClass().getSimpleName());
+			throw new RefreshTokenServiceUnavailableException(UNAVAILABLE_MESSAGE);
+		}
+	}
+
 	private String generateOpaqueToken() {
 		byte[] bytes = new byte[TOKEN_BYTES];
 		secureRandom.nextBytes(bytes);
@@ -223,6 +243,10 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 
 	private String familyKey(String familyId) {
 		return keyPrefix() + ":rtf:" + familyId;
+	}
+
+	private String userFamiliesKey(UUID userId) {
+		return keyPrefix() + ":rtu:" + userId;
 	}
 
 	private String keyPrefix() {
@@ -241,6 +265,7 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 		script.setScriptText("""
 				local tokenKey = KEYS[1]
 				local familyKey = KEYS[2]
+				local userFamiliesKey = KEYS[3]
 				local userId = ARGV[1]
 				local familyId = ARGV[2]
 				local expiresAt = ARGV[3]
@@ -251,6 +276,8 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 				redis.call('PEXPIRE', tokenKey, ttlMs)
 				redis.call('SADD', familyKey, tokenHash)
 				redis.call('PEXPIRE', familyKey, ttlMs)
+				redis.call('SADD', userFamiliesKey, familyId)
+				redis.call('PEXPIRE', userFamiliesKey, ttlMs)
 				return 1
 				""");
 		return script;
@@ -354,6 +381,31 @@ public class RedisRefreshTokenService implements RefreshTokenStore {
 				    end
 				end
 				return count
+				""");
+		return script;
+	}
+
+	private static DefaultRedisScript<Long> createRevokeAllForUserScript() {
+		DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+		script.setResultType(Long.class);
+		script.setScriptText("""
+				local userFamiliesKey = KEYS[1]
+				local prefix = ARGV[1]
+				local families = redis.call('SMEMBERS', userFamiliesKey)
+				local revokedCount = 0
+				for _, familyId in ipairs(families) do
+				    local familyKey = prefix .. ':rtf:' .. familyId
+				    local members = redis.call('SMEMBERS', familyKey)
+				    for _, memberHash in ipairs(members) do
+				        local memberKey = prefix .. ':rt:' .. memberHash
+				        if redis.call('EXISTS', memberKey) == 1 then
+				            redis.call('HSET', memberKey, 'status', 'REVOKED')
+				            revokedCount = revokedCount + 1
+				        end
+				    end
+				end
+				redis.call('DEL', userFamiliesKey)
+				return revokedCount
 				""");
 		return script;
 	}

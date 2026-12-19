@@ -40,6 +40,12 @@ public class AuthUser {
 	@Column(name = "enabled", nullable = false)
 	private boolean enabled = true;
 
+	@Column(name = "email_verified", nullable = false)
+	private boolean emailVerified = false;
+
+	@Column(name = "token_version", nullable = false)
+	private long tokenVersion = 0L;
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -111,6 +117,23 @@ public class AuthUser {
 		this.enabled = enabled;
 	}
 
+	public boolean isEmailVerified() {
+		return emailVerified;
+	}
+
+	public void setEmailVerified(boolean emailVerified) {
+		this.emailVerified = emailVerified;
+	}
+
+	public long getTokenVersion() {
+		return tokenVersion;
+	}
+
+	public long incrementTokenVersion() {
+		this.tokenVersion += 1L;
+		return this.tokenVersion;
+	}
+
 	public Instant getCreatedAt() {
 		return createdAt;
 	}
@@ -126,6 +149,7 @@ public class AuthUser {
 				+ ", email='" + email + '\''
 				+ ", role=" + role
 				+ ", enabled=" + enabled
+				+ ", emailVerified=" + emailVerified
 				+ ", createdAt=" + createdAt
 				+ ", updatedAt=" + updatedAt
 				+ '}';

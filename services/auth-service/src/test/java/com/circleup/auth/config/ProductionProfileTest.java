@@ -1,5 +1,8 @@
 package com.circleup.auth.config;
 
+import com.circleup.auth.model.AuthUser;
+import com.circleup.auth.model.PlatformRole;
+import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.security.JwtService;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,7 +29,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+		"circleup.refresh-token.allowed-origins=https://app.circleup.example,https://admin.circleup.example",
+		"circleup.email-verification.verification-base-url=https://app.circleup.example/verify-email",
+		"circleup.password-reset.reset-base-url=https://app.circleup.example/reset-password",
+		"spring.data.redis.ssl.enabled=false"
+})
 @ActiveProfiles({"prod", "test"})
 @Transactional
 class ProductionProfileTest {
@@ -42,6 +50,9 @@ class ProductionProfileTest {
 
 	@Autowired
 	private Environment environment;
+
+	@Autowired
+	private AuthUserRepository authUserRepository;
 
 	private MockMvc mockMvc;
 
@@ -62,7 +73,10 @@ class ProductionProfileTest {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
-		String token = jwtService.generateAccessToken("user-123", List.of("ROLE_USER"));
+		AuthUser user = authUserRepository.saveAndFlush(
+				new AuthUser("prod.docs." + System.nanoTime() + "@circleup.test", "$2a$10$hashhashhashhashhashhashhashhashhashhashhashhash", PlatformRole.ROLE_USER)
+		);
+		String token = jwtService.generateAccessToken(user.getId().toString(), List.of("ROLE_USER"), user.getTokenVersion());
 
 		mockMvc.perform(get("/v3/api-docs")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -80,7 +94,10 @@ class ProductionProfileTest {
 				.andExpect(jsonPath("$.status").value("UP"))
 				.andExpect(jsonPath("$.components").doesNotExist());
 
-		String token = jwtService.generateAccessToken("user-123", List.of("ROLE_USER"));
+		AuthUser user = authUserRepository.saveAndFlush(
+				new AuthUser("prod.docs." + System.nanoTime() + "@circleup.test", "$2a$10$hashhashhashhashhashhashhashhashhashhashhashhash", PlatformRole.ROLE_USER)
+		);
+		String token = jwtService.generateAccessToken(user.getId().toString(), List.of("ROLE_USER"), user.getTokenVersion());
 		mockMvc.perform(get("/actuator/info")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isNotFound());
@@ -101,11 +118,13 @@ class ProductionProfileTest {
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.accessToken").isNotEmpty());
 
-		String token = jwtService.generateAccessToken("prod-user-id", List.of("ROLE_USER"));
+		AuthUser registered = authUserRepository.findByEmailIgnoreCase("prod-user@circleup.local").orElseThrow();
+		String registeredId = registered.getId().toString();
+		String token = jwtService.generateAccessToken(registeredId, List.of("ROLE_USER"), registered.getTokenVersion());
 		mockMvc.perform(get("/api/auth/me")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.id").value("prod-user-id"))
+				.andExpect(jsonPath("$.id").value(registeredId))
 				.andExpect(jsonPath("$.roles[0]").value("ROLE_USER"));
 	}
 

@@ -30,15 +30,15 @@ export interface UpcomingNavGroup {
 export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
   { label: 'Dashboard', to: '/dashboard', icon: 'home' },
   { label: 'Member Workspace', to: '/workspace', icon: 'workspace' },
+  { label: 'Profile', to: '/profile', icon: 'profile' },
+  { label: 'Groups', to: '/groups', icon: 'groups' },
+  { label: 'Invitations', to: '/invitations', icon: 'invitations' },
 ];
 
 export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [
   {
     section: 'Social',
     items: [
-      { label: 'Profile', icon: 'profile' },
-      { label: 'Groups', icon: 'groups' },
-      { label: 'Invitations', icon: 'invitations' },
       { label: 'Events', icon: 'events' },
     ],
   },
