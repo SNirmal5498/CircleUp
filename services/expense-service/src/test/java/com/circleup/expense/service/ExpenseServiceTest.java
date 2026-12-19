@@ -141,4 +141,32 @@ class ExpenseServiceTest {
 		assertThat(MoneyPolicy.sum(persisted.stream().map(ExpenseSplit::getSharePercentage).toList()))
 				.isEqualByComparingTo("100.00");
 	}
+
+	@Test
+	void createCustomExpensePersistsManualSharesAgainstV2Schema() {
+		UUID groupId = UUID.randomUUID();
+		UUID payerId = UUID.randomUUID();
+		UUID member2Id = UUID.randomUUID();
+		UUID member3Id = UUID.randomUUID();
+
+		Expense saved = expenseService.createCustomExpense(
+				groupId,
+				"Movie tickets and snacks",
+				new BigDecimal("180.00"),
+				payerId,
+				LocalDate.of(2026, 12, 18),
+				List.of(
+						new CustomSplitShare(payerId, new BigDecimal("100.00")),
+						new CustomSplitShare(member2Id, new BigDecimal("55.50")),
+						new CustomSplitShare(member3Id, new BigDecimal("24.50"))
+				)
+		);
+
+		assertThat(saved.getId()).isNotNull();
+		assertThat(saved.getSplitType()).isEqualTo(SplitType.CUSTOM);
+		List<ExpenseSplit> persisted = expenseSplitRepository.findByExpenseId(saved.getId());
+		assertThat(persisted).hasSize(3);
+		assertThat(MoneyPolicy.sum(persisted.stream().map(ExpenseSplit::getShareAmount).toList()))
+				.isEqualByComparingTo("180.00");
+	}
 }

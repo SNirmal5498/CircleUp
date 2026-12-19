@@ -32,7 +32,8 @@ class ExpenseDomainTest {
 		assertThat(SplitType.values()).containsExactly(
 				SplitType.EQUAL,
 				SplitType.FIXED,
-				SplitType.PERCENTAGE
+				SplitType.PERCENTAGE,
+				SplitType.CUSTOM
 		);
 	}
 

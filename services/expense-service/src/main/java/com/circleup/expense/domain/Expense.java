@@ -126,6 +126,13 @@ public class Expense {
 		}
 	}
 
+	public void clearSplits() {
+		for (ExpenseSplit split : this.splits) {
+			split.assignExpense(null);
+		}
+		this.splits.clear();
+	}
+
 	public UUID getId() {
 		return id;
 	}
