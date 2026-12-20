@@ -1,14 +1,11 @@
 package com.circleup.auth.service;
 
 import com.circleup.auth.config.EmailVerificationProperties;
-import com.circleup.auth.exception.EmailDeliveryException;
 import com.circleup.auth.exception.InvalidVerificationTokenException;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.EmailVerificationToken;
 import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.repository.EmailVerificationTokenRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -29,7 +26,8 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Manages single-use SHA-256 hashed email verification tokens and pluggable delivery.
+ * Manages single-use SHA-256 hashed email verification tokens and transactional
+ * outbox enqueueing. Performs zero synchronous SMTP I/O inside database transactions.
  * Never persists or logs raw verification tokens.
  */
 @Service
@@ -37,11 +35,10 @@ public class EmailVerificationService {
 
 	private static final int TOKEN_BYTES = 32;
 	private static final String INVALID_TOKEN_MESSAGE = "Verification token is invalid or expired.";
-	private static final Logger log = LoggerFactory.getLogger(EmailVerificationService.class);
 
 	private final AuthUserRepository authUserRepository;
 	private final EmailVerificationTokenRepository tokenRepository;
-	private final EmailVerificationSender emailSender;
+	private final EmailOutboxService outboxService;
 	private final EmailVerificationProperties properties;
 	private final TransactionTemplate requiresNewTx;
 	private final Clock clock;
@@ -51,14 +48,14 @@ public class EmailVerificationService {
 	public EmailVerificationService(
 			AuthUserRepository authUserRepository,
 			EmailVerificationTokenRepository tokenRepository,
-			EmailVerificationSender emailSender,
+			EmailOutboxService outboxService,
 			EmailVerificationProperties properties,
 			PlatformTransactionManager transactionManager
 	) {
 		this(
 				authUserRepository,
 				tokenRepository,
-				emailSender,
+				outboxService,
 				properties,
 				createRequiresNewTemplate(transactionManager),
 				Clock.systemUTC()
@@ -68,33 +65,14 @@ public class EmailVerificationService {
 	public EmailVerificationService(
 			AuthUserRepository authUserRepository,
 			EmailVerificationTokenRepository tokenRepository,
-			EmailVerificationSender emailSender,
-			EmailVerificationProperties properties
-	) {
-		this(authUserRepository, tokenRepository, emailSender, properties, null, Clock.systemUTC());
-	}
-
-	public EmailVerificationService(
-			AuthUserRepository authUserRepository,
-			EmailVerificationTokenRepository tokenRepository,
-			EmailVerificationSender emailSender,
-			EmailVerificationProperties properties,
-			Clock clock
-	) {
-		this(authUserRepository, tokenRepository, emailSender, properties, null, clock);
-	}
-
-	public EmailVerificationService(
-			AuthUserRepository authUserRepository,
-			EmailVerificationTokenRepository tokenRepository,
-			EmailVerificationSender emailSender,
+			EmailOutboxService outboxService,
 			EmailVerificationProperties properties,
 			TransactionTemplate requiresNewTx,
 			Clock clock
 	) {
 		this.authUserRepository = Objects.requireNonNull(authUserRepository, "authUserRepository must not be null");
 		this.tokenRepository = Objects.requireNonNull(tokenRepository, "tokenRepository must not be null");
-		this.emailSender = Objects.requireNonNull(emailSender, "emailSender must not be null");
+		this.outboxService = Objects.requireNonNull(outboxService, "outboxService must not be null");
 		this.properties = Objects.requireNonNull(properties, "properties must not be null");
 		this.requiresNewTx = requiresNewTx;
 		this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -110,43 +88,27 @@ public class EmailVerificationService {
 	}
 
 	/**
-	 * Best-effort verification token issuance triggered after registration so registration
-	 * still succeeds when SMTP is unconfigured in local/staging environments.
+	 * Atomically creates a verification token and enqueues the verification email
+	 * in the transactional outbox within the registration transaction.
 	 */
 	@Transactional
 	public void issueAfterRegistration(AuthUser user) {
 		if (!properties.isEnabled() || user == null || user.isEmailVerified()) {
 			return;
 		}
-		try {
-			issueAndSendVerification(user);
-		} catch (EmailDeliveryException ex) {
-			log.warn("Verification email delivery failed after registration ({})", ex.getClass().getSimpleName());
-		}
+		issueAndEnqueueInternal(user);
 	}
 
 	/**
 	 * Invalidates any existing unconsumed tokens for the user, persists a new SHA-256 hashed
-	 * token, and dispatches the verification link through the configured sender.
+	 * token, and enqueues the verification link in {@code auth.email_outbox} atomically.
 	 */
 	@Transactional
 	public void issueAndSendVerification(AuthUser user) {
 		if (!properties.isEnabled() || user == null || user.isEmailVerified()) {
 			return;
 		}
-
-		Instant now = clock.instant();
-		tokenRepository.invalidateActiveTokensForUser(user.getId(), now);
-
-		String rawToken = generateOpaqueToken();
-		String tokenHash = sha256Hex(rawToken);
-		Instant expiresAt = now.plus(properties.getTokenExpiration());
-
-		EmailVerificationToken entity = new EmailVerificationToken(user, tokenHash, expiresAt, now);
-		tokenRepository.saveAndFlush(entity);
-
-		String verificationUrl = buildVerificationUrl(rawToken);
-		emailSender.sendVerificationEmail(user.getEmail(), verificationUrl, expiresAt);
+		issueAndEnqueueInternal(user);
 	}
 
 	/**
@@ -177,12 +139,12 @@ public class EmailVerificationService {
 	}
 
 	/**
-	 * Issues a fresh verification token only if an unverified account exists.
-	 * Runs the token invalidation, insertion, and email dispatch inside an isolated REQUIRES_NEW
-	 * transaction so an EmailDeliveryException rolls back cleanly without invalidating a
-	 * previously valid token or persisting an undelivered orphan token.
-	 * Returns silently for unknown accounts, already-verified accounts, and delivery failures
-	 * so callers always return a uniform 202 response without leaking account existence.
+	 * Issues a fresh verification token and enqueues delivery in the outbox only if an
+	 * unverified account exists. Holds a pessimistic lock on the user row only for the
+	 * brief local database operations (invalidation + token insert + outbox insert),
+	 * never for SMTP I/O. If outbox enqueue fails, the transaction rolls back cleanly.
+	 * Returns silently for unknown and already-verified accounts so callers always return
+	 * a uniform 202 response without leaking account existence.
 	 */
 	public void resendVerification(String rawEmail) {
 		if (!properties.isEnabled() || rawEmail == null || rawEmail.isBlank()) {
@@ -193,24 +155,20 @@ public class EmailVerificationService {
 		if (user == null || user.isEmailVerified()) {
 			return;
 		}
-		try {
-			if (requiresNewTx != null) {
-				requiresNewTx.executeWithoutResult(status -> {
-					AuthUser locked = authUserRepository.findByIdForUpdate(user.getId()).orElse(null);
-					if (locked == null || locked.isEmailVerified()) {
-						return;
-					}
-					issueAndSendVerificationInternal(locked);
-				});
-			} else {
-				issueAndSendVerificationInternal(user);
-			}
-		} catch (EmailDeliveryException ex) {
-			log.error("Verification email delivery failed during resend ({})", ex.getClass().getSimpleName());
+		if (requiresNewTx != null) {
+			requiresNewTx.executeWithoutResult(status -> {
+				AuthUser locked = authUserRepository.findByIdForUpdate(user.getId()).orElse(null);
+				if (locked == null || locked.isEmailVerified()) {
+					return;
+				}
+				issueAndEnqueueInternal(locked);
+			});
+		} else {
+			issueAndEnqueueInternal(user);
 		}
 	}
 
-	private void issueAndSendVerificationInternal(AuthUser user) {
+	private void issueAndEnqueueInternal(AuthUser user) {
 		Instant now = clock.instant();
 		tokenRepository.invalidateActiveTokensForUser(user.getId(), now);
 
@@ -222,7 +180,7 @@ public class EmailVerificationService {
 		tokenRepository.saveAndFlush(entity);
 
 		String verificationUrl = buildVerificationUrl(rawToken);
-		emailSender.sendVerificationEmail(user.getEmail(), verificationUrl, expiresAt);
+		outboxService.enqueueVerificationEmail(user.getEmail(), verificationUrl, expiresAt);
 	}
 
 	private String generateOpaqueToken() {

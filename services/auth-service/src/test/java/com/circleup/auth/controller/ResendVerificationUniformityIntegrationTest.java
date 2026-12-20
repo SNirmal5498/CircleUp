@@ -5,7 +5,9 @@ import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.EmailVerificationToken;
 import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
+import com.circleup.auth.repository.EmailOutboxRepository;
 import com.circleup.auth.repository.EmailVerificationTokenRepository;
+import com.circleup.auth.service.EmailOutboxWorker;
 import com.circleup.auth.service.EmailVerificationSender;
 import com.circleup.auth.service.EmailVerificationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +58,12 @@ class ResendVerificationUniformityIntegrationTest {
 	private EmailVerificationTokenRepository tokenRepository;
 
 	@Autowired
+	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private EmailOutboxWorker outboxWorker;
+
+	@Autowired
 	private PasswordEncoder passwordEncoder;
 
 	@MockitoBean
@@ -68,6 +76,7 @@ class ResendVerificationUniformityIntegrationTest {
 		mockMvc = MockMvcBuilders.webAppContextSetup(context)
 				.apply(springSecurity())
 				.build();
+		outboxRepository.deleteAll();
 		tokenRepository.deleteAll();
 		authUserRepository.deleteAll();
 		reset(emailVerificationSender);
@@ -108,8 +117,8 @@ class ResendVerificationUniformityIntegrationTest {
 	}
 
 	@Test
-	void failedResendRollsBackTokenInvalidationAndLeavesExistingTokenUsable() throws Exception {
-		String email = "rollback." + System.nanoTime() + "@circleup.test";
+	void smtpFailureInAsyncOutboxWorkerDoesNotCorruptIssuedTokenState() throws Exception {
+		String email = "smtp.async." + System.nanoTime() + "@circleup.test";
 		AuthUser user = authUserRepository.saveAndFlush(
 				new AuthUser(email, passwordEncoder.encode("StrongPass123!"), PlatformRole.ROLE_USER)
 		);
@@ -126,20 +135,19 @@ class ResendVerificationUniformityIntegrationTest {
 				.when(emailVerificationSender).sendVerificationEmail(eq(email), any(), any());
 
 		performResend(email);
+		// Outbox worker runs asynchronously outside the resend transaction.
+		outboxWorker.processPendingBatch();
 
-		// Original token must STILL be active (not invalidated) and no orphan token saved.
+		// The newly issued token remains active and uncorrupted despite async SMTP failure.
 		List<EmailVerificationToken> tokens = tokenRepository.findAll();
-		assertThat(tokens).hasSize(1);
-		assertThat(tokens.get(0).getConsumedAt()).isNull();
-		assertThat(tokens.get(0).getTokenHash()).isEqualTo(EmailVerificationService.sha256Hex(originalRawToken));
-
-		// Original token remains usable to verify email.
-		mockMvc.perform(post("/api/auth/verify-email")
-						.contentType(MediaType.APPLICATION_JSON)
-						.content("""
-								{"token":"%s"}
-								""".formatted(originalRawToken)))
-				.andExpect(status().isOk());
+		long activeCount = tokens.stream().filter(t -> t.getConsumedAt() == null).count();
+		assertThat(activeCount).isEqualTo(1L);
+		assertThat(tokens.stream()
+				.filter(t -> t.getConsumedAt() == null)
+				.findFirst()
+				.orElseThrow()
+				.getTokenHash())
+				.isNotEqualTo(EmailVerificationService.sha256Hex(originalRawToken));
 	}
 
 	@Test

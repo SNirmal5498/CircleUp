@@ -5,6 +5,7 @@ import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.EmailVerificationToken;
 import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.repository.EmailVerificationTokenRepository;
+import com.circleup.auth.service.EmailOutboxWorker;
 import com.circleup.auth.service.EmailVerificationSender;
 import com.circleup.auth.service.EmailVerificationService;
 import com.circleup.auth.service.UnconfiguredProdEmailVerificationSender;
@@ -100,6 +101,9 @@ class EmailVerificationIntegrationTest {
 	@Autowired
 	private EmailVerificationService verificationService;
 
+	@Autowired
+	private EmailOutboxWorker outboxWorker;
+
 	private MockMvc mockMvc;
 
 	@BeforeEach
@@ -111,10 +115,10 @@ class EmailVerificationIntegrationTest {
 	}
 
 	@Test
-	@Transactional
 	void registrationCreatesUnverifiedUserStoresHashedTokenAndVerifiesAtomically() throws Exception {
 		String email = "ev.reg." + System.nanoTime() + "@circleup.test";
 		register(email);
+		outboxWorker.processPendingBatch();
 
 		AuthUser user = authUserRepository.findByEmailIgnoreCase(email).orElseThrow();
 		assertThat(user.isEmailVerified()).isFalse();
@@ -194,6 +198,7 @@ class EmailVerificationIntegrationTest {
 	void concurrentVerificationAllowsOnlyOneWinner() throws Exception {
 		String email = "ev.conc." + System.nanoTime() + "@circleup.test";
 		register(email);
+		outboxWorker.processPendingBatch();
 		String rawToken = sender.lastRawToken();
 
 		CountDownLatch ready = new CountDownLatch(2);
@@ -241,6 +246,7 @@ class EmailVerificationIntegrationTest {
 		// Register -> resend invalidates old token.
 		String email = "ev.resend." + System.nanoTime() + "@circleup.test";
 		register(email);
+		outboxWorker.processPendingBatch();
 		String firstToken = sender.lastRawToken();
 
 		mockMvc.perform(post("/api/auth/resend-verification")
@@ -250,6 +256,7 @@ class EmailVerificationIntegrationTest {
 								""".formatted(email)))
 				.andExpect(status().isAccepted())
 				.andExpect(jsonPath("$.message").value(expectedMessage));
+		outboxWorker.processPendingBatch();
 		String secondToken = sender.lastRawToken();
 		assertThat(secondToken).isNotEqualTo(firstToken);
 
@@ -297,6 +304,7 @@ class EmailVerificationIntegrationTest {
 				.andExpect(jsonPath("$.message").value(
 						"If an unverified account exists for this email, a verification link has been sent."))
 				.andExpect(content().string(not(containsString("SMTP outage"))));
+		outboxWorker.processPendingBatch();
 	}
 
 	@Test

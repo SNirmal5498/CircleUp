@@ -243,6 +243,48 @@ class ProductionConfigValidatorTest {
 				.doesNotThrowAnyException();
 	}
 
+	@Test
+	void rejectsUnsafeWildcardUserinfoFragmentMalformedAndMappedLoopbackBaseUrls() {
+		List<String> badBaseUrls = List.of(
+				"https://*.circleup.example/verify-email",
+				"https://user:pass@app.circleup.example/verify-email",
+				"https://app.circleup.example/verify-email#section",
+				"not a url",
+				"http://app.circleup.example/verify-email",
+				"https://localhost./verify-email",
+				"https://[::ffff:127.0.0.1]/verify-email",
+				"https://[::ffff:0.0.0.0]/verify-email"
+		);
+
+		for (String badUrl : badBaseUrls) {
+			ProductionConfigValidator verifyValidator = buildValidator(
+					List.of("https://app.circleup.example"),
+					badUrl,
+					"https://app.circleup.example/reset-password",
+					"true",
+					false,
+					false
+			);
+			assertThatThrownBy(verifyValidator::validate)
+					.as("Expected rejection for verification base URL: %s", badUrl)
+					.isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining("AUTH_EMAIL_VERIFICATION_BASE_URL");
+
+			ProductionConfigValidator resetValidator = buildValidator(
+					List.of("https://app.circleup.example"),
+					"https://app.circleup.example/verify-email",
+					badUrl,
+					"true",
+					false,
+					false
+			);
+			assertThatThrownBy(resetValidator::validate)
+					.as("Expected rejection for reset base URL: %s", badUrl)
+					.isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining("AUTH_PASSWORD_RESET_BASE_URL");
+		}
+	}
+
 	private static MailProperties validMailProps() {
 		MailProperties mail = new MailProperties();
 		mail.setEnabled(true);
@@ -297,5 +339,56 @@ class ProductionConfigValidatorTest {
 		}
 
 		return new ProductionConfigValidator(rt, ev, pr, mail, env, allowLocalhostOrigins);
+	}
+
+	@Test
+	void validatesDedicatedOutboxEncryptionKeyInProdWithoutLeakingSecrets() {
+		String jwtSecret = "jwt-signing-secret-that-is-at-least-32-bytes-long";
+		String strongOutboxKey = "dedicated-outbox-encryption-key-at-least-32-bytes";
+
+		// Missing key -> rejected
+		assertThatThrownBy(() -> validatorWithOutboxKey("", jwtSecret).validate())
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("AUTH_EMAIL_OUTBOX_ENCRYPTION_KEY");
+
+		// Short key -> rejected without leaking key value
+		String shortKey = "too-short-secret";
+		assertThatThrownBy(() -> validatorWithOutboxKey(shortKey, jwtSecret).validate())
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("AUTH_EMAIL_OUTBOX_ENCRYPTION_KEY")
+				.hasMessageNotContaining(shortKey);
+
+		// Reusing JWT_SECRET -> rejected without leaking secret
+		assertThatThrownBy(() -> validatorWithOutboxKey(jwtSecret, jwtSecret).validate())
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("distinct from JWT_SECRET")
+				.hasMessageNotContaining(jwtSecret);
+
+		// Reusing JWT_SECRET with surrounding whitespace -> rejected without leaking secret
+		assertThatThrownBy(() -> validatorWithOutboxKey("  " + jwtSecret + "\n", jwtSecret).validate())
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("distinct from JWT_SECRET")
+				.hasMessageNotContaining(jwtSecret);
+
+		// Valid dedicated key -> passes
+		assertThatCode(() -> validatorWithOutboxKey(strongOutboxKey, jwtSecret).validate())
+				.doesNotThrowAnyException();
+	}
+
+	private static ProductionConfigValidator validatorWithOutboxKey(String outboxKey, String jwtSecret) {
+		RefreshTokenProperties rt = new RefreshTokenProperties();
+		rt.setAllowedOrigins(List.of("https://app.circleup.example"));
+		EmailVerificationProperties ev = new EmailVerificationProperties();
+		ev.setVerificationBaseUrl("https://app.circleup.example/verify-email");
+		PasswordResetProperties pr = new PasswordResetProperties();
+		pr.setResetBaseUrl("https://app.circleup.example/reset-password");
+		MailProperties mail = new MailProperties();
+		mail.setEnabled(false);
+		EmailOutboxProperties outbox = new EmailOutboxProperties();
+		outbox.setEncryptionKey(outboxKey);
+		JwtProperties jwt = new JwtProperties();
+		jwt.setSecret(jwtSecret);
+		MockEnvironment env = new MockEnvironment().withProperty("spring.data.redis.ssl.enabled", "true");
+		return new ProductionConfigValidator(rt, ev, pr, mail, outbox, jwt, env, false);
 	}
 }

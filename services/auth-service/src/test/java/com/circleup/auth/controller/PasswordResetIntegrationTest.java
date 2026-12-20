@@ -5,6 +5,7 @@ import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PasswordResetToken;
 import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.repository.PasswordResetTokenRepository;
+import com.circleup.auth.service.EmailOutboxWorker;
 import com.circleup.auth.service.EmailVerificationService;
 import com.circleup.auth.service.PasswordResetEmailSender;
 import com.circleup.auth.service.PasswordResetService;
@@ -112,6 +113,9 @@ class PasswordResetIntegrationTest {
 	@Autowired
 	private PasswordResetService resetService;
 
+	@Autowired
+	private EmailOutboxWorker outboxWorker;
+
 	private MockMvc mockMvc;
 
 	@BeforeEach
@@ -163,6 +167,7 @@ class PasswordResetIntegrationTest {
 				.andExpect(status().isAccepted())
 				.andExpect(jsonPath("$.message").value(UNIFORM_MESSAGE))
 				.andExpect(content().string(not(containsString("SMTP failure"))));
+		outboxWorker.processPendingBatch();
 	}
 
 	@Test
@@ -408,6 +413,7 @@ class PasswordResetIntegrationTest {
 								""".formatted(email)))
 				.andExpect(status().isAccepted())
 				.andExpect(jsonPath("$.message").value(UNIFORM_MESSAGE));
+		outboxWorker.processPendingBatch();
 	}
 
 	private static Cookie extractCookie(MvcResult result) {

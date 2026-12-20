@@ -6,7 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /**
- * Shared helpers for Redis key hashing and retry-after calculations.
+ * Shared helpers for Redis key hashing, safe IP log hashing, and retry-after calculations.
  */
 final class RateLimitSupport {
 
@@ -33,5 +33,13 @@ final class RateLimitSupport {
 		} catch (NoSuchAlgorithmException ex) {
 			throw new IllegalStateException("SHA-256 algorithm is unavailable", ex);
 		}
+	}
+
+	/**
+	 * Returns a short, non-reversible SHA-256 digest of a client IP for safe diagnostic logging.
+	 */
+	static String ipLogHash(String clientIp) {
+		String safeIp = (clientIp == null || clientIp.isBlank()) ? "unknown" : clientIp.trim();
+		return sha256Hex(safeIp).substring(0, 12);
 	}
 }

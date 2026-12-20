@@ -1,6 +1,8 @@
 package com.circleup.auth.config;
 
+import com.circleup.auth.service.EmailOutboxCryptoService;
 import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
@@ -28,14 +30,19 @@ public class ProductionConfigValidator {
 	private final EmailVerificationProperties emailVerificationProperties;
 	private final PasswordResetProperties passwordResetProperties;
 	private final MailProperties mailProperties;
+	private final EmailOutboxProperties emailOutboxProperties;
+	private final JwtProperties jwtProperties;
 	private final Environment environment;
 	private final boolean allowLocalhostOrigins;
 
+	@Autowired
 	public ProductionConfigValidator(
 			RefreshTokenProperties refreshTokenProperties,
 			EmailVerificationProperties emailVerificationProperties,
 			PasswordResetProperties passwordResetProperties,
 			MailProperties mailProperties,
+			EmailOutboxProperties emailOutboxProperties,
+			JwtProperties jwtProperties,
 			Environment environment,
 			@Value("${circleup.production.allow-localhost-origins:false}") boolean allowLocalhostOrigins
 	) {
@@ -43,8 +50,30 @@ public class ProductionConfigValidator {
 		this.emailVerificationProperties = emailVerificationProperties;
 		this.passwordResetProperties = passwordResetProperties;
 		this.mailProperties = mailProperties;
+		this.emailOutboxProperties = emailOutboxProperties;
+		this.jwtProperties = jwtProperties;
 		this.environment = environment;
 		this.allowLocalhostOrigins = allowLocalhostOrigins;
+	}
+
+	public ProductionConfigValidator(
+			RefreshTokenProperties refreshTokenProperties,
+			EmailVerificationProperties emailVerificationProperties,
+			PasswordResetProperties passwordResetProperties,
+			MailProperties mailProperties,
+			Environment environment,
+			boolean allowLocalhostOrigins
+	) {
+		this(
+				refreshTokenProperties,
+				emailVerificationProperties,
+				passwordResetProperties,
+				mailProperties,
+				null,
+				null,
+				environment,
+				allowLocalhostOrigins
+		);
 	}
 
 	@PostConstruct
@@ -66,10 +95,21 @@ public class ProductionConfigValidator {
 		}
 
 		validateRedisTlsExplicit();
+		validateEmailOutboxEncryptionKey();
 
 		if (mailProperties.isEnabled()) {
 			validateMailConfig();
 		}
+	}
+
+	private void validateEmailOutboxEncryptionKey() {
+		if (emailOutboxProperties == null) {
+			return;
+		}
+		EmailOutboxCryptoService.validateProductionKey(
+				emailOutboxProperties.getEncryptionKey(),
+				jwtProperties != null ? jwtProperties.getSecret() : null
+		);
 	}
 
 	private void validateAllowedOrigins(List<String> origins, boolean allowLocalhost) {
@@ -128,7 +168,23 @@ public class ProductionConfigValidator {
 					envVarName + " must be explicitly configured in the prod profile."
 			);
 		}
-		URI uri = parseUri(envVarName, rawUrl.trim());
+		String trimmed = rawUrl.trim();
+		if (trimmed.contains("*")) {
+			throw new IllegalStateException(
+					envVarName + " must not contain wildcard characters in the prod profile."
+			);
+		}
+		URI uri = parseUri(envVarName, trimmed);
+		if (uri.getRawUserInfo() != null) {
+			throw new IllegalStateException(
+					envVarName + " must not contain embedded userinfo credentials."
+			);
+		}
+		if (uri.getRawFragment() != null) {
+			throw new IllegalStateException(
+					envVarName + " must not contain a URL fragment."
+			);
+		}
 		String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
 		if (!"https".equals(scheme)) {
 			throw new IllegalStateException(
@@ -137,7 +193,7 @@ public class ProductionConfigValidator {
 		}
 		if (isLocalhost(uri.getHost())) {
 			throw new IllegalStateException(
-					envVarName + " must not point to localhost in the prod profile."
+					envVarName + " must not point to localhost or loopback addresses in the prod profile."
 			);
 		}
 	}
@@ -199,17 +255,22 @@ public class ProductionConfigValidator {
 			return false;
 		}
 		String lower = host.trim().toLowerCase(Locale.ROOT);
-		return "localhost".equals(lower)
-				|| lower.endsWith(".localhost")
-				|| "0.0.0.0".equals(lower)
-				|| "::".equals(lower)
-				|| "[::]".equals(lower)
-				|| "::1".equals(lower)
-				|| "[::1]".equals(lower)
-				|| "0:0:0:0:0:0:0:1".equals(lower)
-				|| "[0:0:0:0:0:0:0:1]".equals(lower)
-				|| "0:0:0:0:0:0:0:0".equals(lower)
-				|| "[0:0:0:0:0:0:0:0]".equals(lower)
-				|| IPV4_LOOPBACK_PATTERN.matcher(lower).matches();
+		while (lower.endsWith(".")) {
+			lower = lower.substring(0, lower.length() - 1);
+		}
+		String unbracketed = (lower.startsWith("[") && lower.endsWith("]"))
+				? lower.substring(1, lower.length() - 1)
+				: lower;
+		if (unbracketed.startsWith("::ffff:")) {
+			unbracketed = unbracketed.substring("::ffff:".length());
+		}
+		return "localhost".equals(unbracketed)
+				|| unbracketed.endsWith(".localhost")
+				|| "0.0.0.0".equals(unbracketed)
+				|| "::".equals(unbracketed)
+				|| "::1".equals(unbracketed)
+				|| "0:0:0:0:0:0:0:1".equals(unbracketed)
+				|| "0:0:0:0:0:0:0:0".equals(unbracketed)
+				|| IPV4_LOOPBACK_PATTERN.matcher(unbracketed).matches();
 	}
 }

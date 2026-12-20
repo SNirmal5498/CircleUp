@@ -33,6 +33,10 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 	private static final String REFRESH_PATH = "/api/auth/refresh";
 	private static final String RESEND_VERIFICATION_PATH = "/api/auth/resend-verification";
 	private static final String FORGOT_PASSWORD_PATH = "/api/auth/forgot-password";
+	private static final String VERIFY_EMAIL_PATH = "/api/auth/verify-email";
+	private static final String RESET_PASSWORD_PATH = "/api/auth/reset-password";
+	private static final String CHANGE_PASSWORD_PATH = "/api/auth/change-password";
+	private static final String ADMIN_PATH_PREFIX = "/api/admin";
 	private static final String TOO_MANY_REQUESTS_MESSAGE = "Too many requests. Please try again later.";
 	private static final Logger log = LoggerFactory.getLogger(AuthRateLimitFilter.class);
 
@@ -62,16 +66,23 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 			HttpServletResponse response,
 			FilterChain filterChain
 	) throws ServletException, IOException {
-		if (!properties.isEnabled() || !HttpMethod.POST.matches(request.getMethod())) {
+		if (!properties.isEnabled()) {
 			filterChain.doFilter(request, response);
 			return;
 		}
 
 		String path = request.getRequestURI();
+		boolean isPost = HttpMethod.POST.matches(request.getMethod());
 		RateLimitProperties.EndpointLimit endpointLimit;
 		String bucketPrefix;
 
-		if (LOGIN_PATH.equals(path)) {
+		if (path != null && (ADMIN_PATH_PREFIX.equals(path) || path.startsWith(ADMIN_PATH_PREFIX + "/"))) {
+			endpointLimit = properties.getAdmin();
+			bucketPrefix = "admin";
+		} else if (!isPost) {
+			filterChain.doFilter(request, response);
+			return;
+		} else if (LOGIN_PATH.equals(path)) {
 			endpointLimit = properties.getLogin();
 			bucketPrefix = "login";
 		} else if (REGISTER_PATH.equals(path)) {
@@ -86,6 +97,15 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 		} else if (FORGOT_PASSWORD_PATH.equals(path)) {
 			endpointLimit = properties.getForgotPassword();
 			bucketPrefix = "forgot-password";
+		} else if (VERIFY_EMAIL_PATH.equals(path)) {
+			endpointLimit = properties.getVerifyEmail();
+			bucketPrefix = "verify-email";
+		} else if (RESET_PASSWORD_PATH.equals(path)) {
+			endpointLimit = properties.getResetPassword();
+			bucketPrefix = "reset-password";
+		} else if (CHANGE_PASSWORD_PATH.equals(path)) {
+			endpointLimit = properties.getChangePassword();
+			bucketPrefix = "change-password";
 		} else {
 			filterChain.doFilter(request, response);
 			return;
@@ -113,8 +133,8 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 		}
 
 		if (!decision.allowed()) {
-			log.warn("Rate limit exceeded on endpoint={} clientIp={} retryAfterSeconds={}",
-					bucketPrefix, clientIp, decision.retryAfterSeconds());
+			log.warn("Rate limit exceeded on endpoint={} clientIpHash={} retryAfterSeconds={}",
+					bucketPrefix, RateLimitSupport.ipLogHash(clientIp), decision.retryAfterSeconds());
 			auditService.record(
 					AuthAuditEventType.RATE_LIMIT_EXCEEDED,
 					AuthAuditOutcome.FAILURE,

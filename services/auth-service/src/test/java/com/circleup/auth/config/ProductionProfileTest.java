@@ -33,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"circleup.refresh-token.allowed-origins=https://app.circleup.example,https://admin.circleup.example",
 		"circleup.email-verification.verification-base-url=https://app.circleup.example/verify-email",
 		"circleup.password-reset.reset-base-url=https://app.circleup.example/reset-password",
+		"circleup.email-outbox.encryption-key=circleup-prod-test-outbox-encryption-key-min-32-bytes",
 		"spring.data.redis.ssl.enabled=false"
 })
 @ActiveProfiles({"prod", "test"})

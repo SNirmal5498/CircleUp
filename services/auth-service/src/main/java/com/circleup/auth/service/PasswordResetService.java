@@ -1,7 +1,6 @@
 package com.circleup.auth.service;
 
 import com.circleup.auth.config.PasswordResetProperties;
-import com.circleup.auth.exception.EmailDeliveryException;
 import com.circleup.auth.exception.InvalidPasswordResetTokenException;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PasswordResetToken;
@@ -9,8 +8,6 @@ import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.repository.PasswordResetTokenRepository;
 import com.circleup.auth.security.AccessTokenVersionStore;
 import com.circleup.auth.security.RefreshTokenStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -27,7 +24,8 @@ import java.util.Objects;
 
 /**
  * Manages single-use SHA-256 hashed password-reset tokens, atomic consumption,
- * BCrypt password updates, and full refresh-token family revocation.
+ * BCrypt password updates, full refresh-token family revocation, and transactional
+ * outbox enqueueing. Performs zero synchronous SMTP I/O inside database transactions.
  * Never persists or logs raw tokens, emails, or passwords.
  */
 @Service
@@ -35,37 +33,16 @@ public class PasswordResetService {
 
 	private static final int TOKEN_BYTES = 32;
 	private static final String INVALID_TOKEN_MESSAGE = "Password reset token is invalid or expired.";
-	private static final Logger log = LoggerFactory.getLogger(PasswordResetService.class);
 
 	private final AuthUserRepository authUserRepository;
 	private final PasswordResetTokenRepository tokenRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final RefreshTokenStore refreshTokenStore;
 	private final AccessTokenVersionStore tokenVersionStore;
-	private final PasswordResetEmailSender emailSender;
+	private final EmailOutboxService outboxService;
 	private final PasswordResetProperties properties;
 	private final Clock clock;
 	private final SecureRandom secureRandom = new SecureRandom();
-
-	public PasswordResetService(
-			AuthUserRepository authUserRepository,
-			PasswordResetTokenRepository tokenRepository,
-			PasswordEncoder passwordEncoder,
-			RefreshTokenStore refreshTokenStore,
-			PasswordResetEmailSender emailSender,
-			PasswordResetProperties properties
-	) {
-		this(
-				authUserRepository,
-				tokenRepository,
-				passwordEncoder,
-				refreshTokenStore,
-				null,
-				emailSender,
-				properties,
-				Clock.systemUTC()
-		);
-	}
 
 	@Autowired
 	public PasswordResetService(
@@ -74,7 +51,7 @@ public class PasswordResetService {
 			PasswordEncoder passwordEncoder,
 			RefreshTokenStore refreshTokenStore,
 			AccessTokenVersionStore tokenVersionStore,
-			PasswordResetEmailSender emailSender,
+			EmailOutboxService outboxService,
 			PasswordResetProperties properties
 	) {
 		this(
@@ -83,7 +60,7 @@ public class PasswordResetService {
 				passwordEncoder,
 				refreshTokenStore,
 				tokenVersionStore,
-				emailSender,
+				outboxService,
 				properties,
 				Clock.systemUTC()
 		);
@@ -94,29 +71,8 @@ public class PasswordResetService {
 			PasswordResetTokenRepository tokenRepository,
 			PasswordEncoder passwordEncoder,
 			RefreshTokenStore refreshTokenStore,
-			PasswordResetEmailSender emailSender,
-			PasswordResetProperties properties,
-			Clock clock
-	) {
-		this(
-				authUserRepository,
-				tokenRepository,
-				passwordEncoder,
-				refreshTokenStore,
-				null,
-				emailSender,
-				properties,
-				clock
-		);
-	}
-
-	public PasswordResetService(
-			AuthUserRepository authUserRepository,
-			PasswordResetTokenRepository tokenRepository,
-			PasswordEncoder passwordEncoder,
-			RefreshTokenStore refreshTokenStore,
 			AccessTokenVersionStore tokenVersionStore,
-			PasswordResetEmailSender emailSender,
+			EmailOutboxService outboxService,
 			PasswordResetProperties properties,
 			Clock clock
 	) {
@@ -125,15 +81,15 @@ public class PasswordResetService {
 		this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder must not be null");
 		this.refreshTokenStore = Objects.requireNonNull(refreshTokenStore, "refreshTokenStore must not be null");
 		this.tokenVersionStore = tokenVersionStore;
-		this.emailSender = Objects.requireNonNull(emailSender, "emailSender must not be null");
+		this.outboxService = Objects.requireNonNull(outboxService, "outboxService must not be null");
 		this.properties = Objects.requireNonNull(properties, "properties must not be null");
 		this.clock = Objects.requireNonNull(clock, "clock must not be null");
 	}
 
 	/**
-	 * Issues a password reset token only if an enabled account matches the email.
-	 * Returns silently on unknown accounts, disabled accounts, and delivery errors
-	 * so callers always return a uniform 202 response without leaking account existence.
+	 * Issues a password reset token and enqueues delivery in the transactional outbox
+	 * only if an enabled account matches the email. Returns silently on unknown or disabled
+	 * accounts so callers always return a uniform 202 response without leaking account existence.
 	 */
 	@Transactional
 	public void requestPasswordReset(String rawEmail) {
@@ -158,11 +114,7 @@ public class PasswordResetService {
 		tokenRepository.saveAndFlush(entity);
 
 		String resetUrl = buildResetUrl(rawToken);
-		try {
-			emailSender.sendPasswordResetEmail(user.getEmail(), resetUrl, expiresAt);
-		} catch (EmailDeliveryException ex) {
-			log.error("Password reset email delivery failed ({})", ex.getClass().getSimpleName());
-		}
+		outboxService.enqueuePasswordResetEmail(user.getEmail(), resetUrl, expiresAt);
 	}
 
 	/**
@@ -189,6 +141,9 @@ public class PasswordResetService {
 				.orElseThrow(() -> new InvalidPasswordResetTokenException(INVALID_TOKEN_MESSAGE));
 
 		AuthUser user = consumed.getUser();
+		if (!user.isEnabled()) {
+			throw new InvalidPasswordResetTokenException(INVALID_TOKEN_MESSAGE);
+		}
 		user.setPasswordHash(passwordEncoder.encode(newPassword));
 		user.incrementTokenVersion();
 		authUserRepository.saveAndFlush(user);

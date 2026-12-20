@@ -36,6 +36,7 @@ import org.springframework.security.web.context.SecurityContextHolderFilter;
 		EmailVerificationProperties.class,
 		PasswordResetProperties.class,
 		MailProperties.class,
+		EmailOutboxProperties.class,
 		UserProfileSyncProperties.class
 })
 public class SecurityConfig {
