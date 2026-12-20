@@ -49,6 +49,11 @@ Configured in [application.properties](src/main/resources/application.properties
 | `MEDIA_IMAGE_MAX_SIZE_BYTES` | No | `10485760` | Max image size in bytes (10 MB) |
 | `MEDIA_VIDEO_ALLOWED_TYPES` | For video uploads | *(empty)* | Allowed video MIME types (empty = video uploads rejected) |
 | `MEDIA_VIDEO_MAX_SIZE_BYTES` | For video uploads | `0` | Max video size in bytes (`<= 0` = video uploads rejected) |
+| `MEDIA_CLEANUP_ENABLED` | No | `true` | Enable scheduled cleanup of expired `PENDING` and `FAILED` uploads |
+| `MEDIA_CLEANUP_PENDING_EXPIRATION` | No | `30m` | Age after which `PENDING` uploads are fenced to `FAILED` |
+| `MEDIA_CLEANUP_FAILED_RETENTION` | No | `30m` | Retention window before `FAILED` objects and rows are deleted |
+| `MEDIA_CLEANUP_INTERVAL` | No | `15m` | Delay between scheduled cleanup runs |
+| `MEDIA_CLEANUP_BATCH_SIZE` | No | `50` | Maximum records processed per cleanup batch |
 
 ---
 
@@ -75,6 +80,7 @@ All `/api/media/**` endpoints require `Authorization: Bearer <access-token>`. Ac
 | `GET` | `/api/media/{mediaId}` | `200 OK` | Get media item metadata |
 | `GET` | `/api/media/items/{mediaId}` | `200 OK` | Get media item metadata (compatibility alias) |
 | `GET` | `/api/media/{mediaId}/download-url` | `200 OK` | Generate presigned GET URL for `READY` media |
+| `POST` | `/api/media/{mediaId}/cancel` | `204 No Content` | Cancel a `PENDING` upload and clean up storage/metadata |
 | `DELETE` | `/api/media/{mediaId}` | `204 No Content` | Delete MinIO object and DB metadata |
 
 Full request/response schemas are documented in [docs/api-contracts/media-service.md](../../docs/api-contracts/media-service.md).
@@ -86,6 +92,7 @@ Full request/response schemas are documented in [docs/api-contracts/media-servic
 - **Group Service (`group-service`, Agent 2):** `PendingGroupMembershipClient` fails closed with HTTP `503` (`GROUP_MEMBERSHIP_UNAVAILABLE`) until Group Service publishes its membership/group-admin verification API contract.
 - **Platform / Gateway / Infra (Agent 1):** MinIO container & `circleup-media` bucket provisioning in `docker-compose.yml`, `.env.example` MinIO/media variables, and `/api/media/**` → `media-service:8087` routing in `gateway/nginx/`.
 - **Team Sign-off:** Allowed `VIDEO` MIME types/size limits and final album-deletion retention policy.
+- **Performance Consideration (`completeUpload`):** `POST /api/media/complete` currently holds a `PESSIMISTIC_WRITE` row lock (`findByIdForUpdate`) across the MinIO `statObject` network call. Under high upload concurrency or slow object storage, decoupling metadata verification or adding strict MinIO HTTP timeouts should be evaluated in a future hardening pass.
 
 ---
 

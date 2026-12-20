@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -129,6 +130,44 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 	@Transactional
 	@Query("DELETE FROM Media m WHERE m.id = :mediaId")
 	int deleteByMediaId(@Param("mediaId") UUID mediaId);
+
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Transactional
+	@Query("""
+			DELETE FROM Media m
+			WHERE m.id = :mediaId
+			  AND m.uploadStatus = com.circleup.media.entity.UploadStatus.FAILED
+			""")
+	int deleteFailedByMediaId(@Param("mediaId") UUID mediaId);
+
+	@Query("""
+			SELECT m.id
+			FROM Media m
+			WHERE m.uploadStatus = com.circleup.media.entity.UploadStatus.PENDING
+			  AND m.createdAt < :cutoff
+			ORDER BY m.createdAt ASC
+			""")
+	List<UUID> findExpiredPendingIds(@Param("cutoff") Instant cutoff, Pageable pageable);
+
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Transactional
+	@Query("""
+			UPDATE Media m
+			SET m.uploadStatus = com.circleup.media.entity.UploadStatus.FAILED,
+			    m.updatedAt = :now
+			WHERE m.id IN :ids
+			  AND m.uploadStatus = com.circleup.media.entity.UploadStatus.PENDING
+			""")
+	int fencePendingToFailed(@Param("ids") List<UUID> ids, @Param("now") Instant now);
+
+	@Query("""
+			SELECT new com.circleup.media.repository.MediaCleanupCandidate(m.id, m.storageKey)
+			FROM Media m
+			WHERE m.uploadStatus = com.circleup.media.entity.UploadStatus.FAILED
+			  AND m.updatedAt < :cutoff
+			ORDER BY m.updatedAt ASC
+			""")
+	List<MediaCleanupCandidate> findExpiredFailedCandidates(@Param("cutoff") Instant cutoff, Pageable pageable);
 
 	@Query(
 			value = """

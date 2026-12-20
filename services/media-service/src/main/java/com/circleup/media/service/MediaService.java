@@ -14,7 +14,6 @@ import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.entity.Media;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
-import com.circleup.media.repository.MediaDeleteView;
 import com.circleup.media.repository.MediaDownloadView;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
@@ -23,11 +22,14 @@ import com.circleup.media.storage.MediaStorageClient;
 import com.circleup.media.storage.PresignedDownloadUrl;
 import com.circleup.media.storage.PresignedUploadUrl;
 import com.circleup.media.storage.StoredObjectMetadata;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +51,28 @@ public class MediaService {
 	private final MediaStorageClient mediaStorageClient;
 	private final MediaUploadValidator uploadValidator;
 	private final MinioProperties minioProperties;
+	private final TransactionTemplate transactionTemplate;
+
+	@Autowired
+	public MediaService(
+			MediaRepository mediaRepository,
+			AlbumRepository albumRepository,
+			GroupMembershipClient groupMembershipClient,
+			MediaStorageClient mediaStorageClient,
+			MediaUploadValidator uploadValidator,
+			MinioProperties minioProperties,
+			PlatformTransactionManager transactionManager
+	) {
+		this(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				uploadValidator,
+				minioProperties,
+				new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null"))
+		);
+	}
 
 	public MediaService(
 			MediaRepository mediaRepository,
@@ -58,12 +82,33 @@ public class MediaService {
 			MediaUploadValidator uploadValidator,
 			MinioProperties minioProperties
 	) {
+		this(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				uploadValidator,
+				minioProperties,
+				(TransactionTemplate) null
+		);
+	}
+
+	private MediaService(
+			MediaRepository mediaRepository,
+			AlbumRepository albumRepository,
+			GroupMembershipClient groupMembershipClient,
+			MediaStorageClient mediaStorageClient,
+			MediaUploadValidator uploadValidator,
+			MinioProperties minioProperties,
+			TransactionTemplate transactionTemplate
+	) {
 		this.mediaRepository = mediaRepository;
 		this.albumRepository = albumRepository;
 		this.groupMembershipClient = groupMembershipClient;
 		this.mediaStorageClient = mediaStorageClient;
 		this.uploadValidator = uploadValidator;
 		this.minioProperties = minioProperties;
+		this.transactionTemplate = transactionTemplate;
 	}
 
 	/**
@@ -291,32 +336,89 @@ public class MediaService {
 	}
 
 	/**
-	 * Deletes a media item from MinIO and PostgreSQL without holding a DB transaction open during external calls.
+	 * Cancels a PENDING upload by fencing its status to FAILED in a short transaction,
+	 * deleting any uploaded MinIO object outside the transaction, and removing the FAILED row.
+	 * If MinIO deletion fails, the FAILED record is preserved for scheduled cleanup retry.
+	 */
+	public void cancelUpload(UUID mediaId, UUID authenticatedUserId, boolean isAdmin) {
+		Objects.requireNonNull(mediaId, "mediaId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		String storageKey = executeInTransaction(() -> {
+			Media media = mediaRepository.findByIdForUpdate(mediaId)
+					.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
+
+			if (!groupMembershipClient.isGroupMember(media.getGroupId(), authenticatedUserId)) {
+				throw new GroupAccessDeniedException("User is not a member of the requested group.");
+			}
+
+			if (!isAdmin && !authenticatedUserId.equals(media.getUploadedBy())) {
+				throw new GroupAccessDeniedException("Only the original uploader or an administrator can cancel this upload.");
+			}
+
+			if (media.getUploadStatus() != UploadStatus.PENDING) {
+				throw new ResourceConflictException(
+						"Media upload cannot be cancelled from status " + media.getUploadStatus() + "."
+				);
+			}
+
+			media.setUploadStatus(UploadStatus.FAILED);
+			mediaRepository.saveAndFlush(media);
+			return media.getStorageKey();
+		});
+
+		mediaStorageClient.deleteObject(storageKey);
+
+		int deletedRows = mediaRepository.deleteFailedByMediaId(mediaId);
+		if (deletedRows == 0) {
+			throw new ResourceNotFoundException("Media item not found.");
+		}
+	}
+
+	/**
+	 * Deletes a media item by fencing it to FAILED in a short transaction (blocking concurrent completion
+	 * or downloads), deleting the MinIO object outside any DB transaction, and removing the FAILED row.
 	 */
 	public void deleteMediaItem(UUID mediaId, UUID authenticatedUserId, boolean isAdmin) {
 		Objects.requireNonNull(mediaId, "mediaId must not be null");
 		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
 
-		MediaDeleteView view = mediaRepository.findMediaDeleteViewById(mediaId)
-				.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
+		String storageKey = executeInTransaction(() -> {
+			Media media = mediaRepository.findByIdForUpdate(mediaId)
+					.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
 
-		if (!groupMembershipClient.isGroupMember(view.groupId(), authenticatedUserId)) {
-			throw new GroupAccessDeniedException("User is not a member of the requested group.");
-		}
+			if (!groupMembershipClient.isGroupMember(media.getGroupId(), authenticatedUserId)) {
+				throw new GroupAccessDeniedException("User is not a member of the requested group.");
+			}
 
-		boolean isUploader = authenticatedUserId.equals(view.uploadedBy());
-		boolean isAlbumCreator = view.albumCreatedBy() != null && authenticatedUserId.equals(view.albumCreatedBy());
-		if (!isAdmin && !isUploader && !isAlbumCreator) {
-			throw new GroupAccessDeniedException("You do not have permission to delete this media item.");
-		}
+			boolean isUploader = authenticatedUserId.equals(media.getUploadedBy());
+			UUID albumCreator = media.getAlbum() != null ? media.getAlbum().getCreatedBy() : null;
+			boolean isAlbumCreator = albumCreator != null && authenticatedUserId.equals(albumCreator);
+			if (!isAdmin && !isUploader && !isAlbumCreator) {
+				throw new GroupAccessDeniedException("You do not have permission to delete this media item.");
+			}
 
-		// Delete object in MinIO before deleting PostgreSQL metadata so DB remains intact if storage fails.
-		mediaStorageClient.deleteObject(view.storageKey());
+			if (media.getUploadStatus() != UploadStatus.FAILED) {
+				media.setUploadStatus(UploadStatus.FAILED);
+				mediaRepository.saveAndFlush(media);
+			}
+			return media.getStorageKey();
+		});
 
-		int deletedRows = mediaRepository.deleteByMediaId(mediaId);
+		// Delete object in MinIO outside any DB transaction so FAILED metadata stays intact for retry if storage fails.
+		mediaStorageClient.deleteObject(storageKey);
+
+		int deletedRows = mediaRepository.deleteFailedByMediaId(mediaId);
 		if (deletedRows == 0) {
 			throw new ResourceNotFoundException("Media item not found.");
 		}
+	}
+
+	private <T> T executeInTransaction(java.util.function.Supplier<T> action) {
+		if (transactionTemplate == null) {
+			return action.get();
+		}
+		return transactionTemplate.execute(status -> action.get());
 	}
 
 	private Album resolveAndAuthorizeAlbum(UUID albumId, UUID groupId, UUID userId, boolean isAdmin) {
