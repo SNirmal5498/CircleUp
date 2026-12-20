@@ -1,5 +1,10 @@
 import type { ApiClientError } from '../../../shared/api/apiError';
-import type { ExpenseRequest, ParticipantSplitRequest, SplitType } from '../types/expense';
+import type {
+  CreateSettlementRequest,
+  ExpenseRequest,
+  ParticipantSplitRequest,
+  SplitType,
+} from '../types/expense';
 import {
   formatBasisPointsAsPercent,
   formatMinorUnitsToDecimal,
@@ -253,4 +258,100 @@ export function formatApiErrorSummary(error: ApiClientError): string {
     .map((detail) => `${detail.field}: ${detail.message}`)
     .join('; ');
   return `${error.message} (${detailText})`;
+}
+
+export interface SettlementFormValues {
+  groupId: string;
+  fromUserId: string;
+  toUserId: string;
+  amount: string;
+  note: string;
+}
+
+export interface SettlementFormErrors {
+  groupId?: string;
+  fromUserId?: string;
+  toUserId?: string;
+  amount?: string;
+  note?: string;
+}
+
+export interface SettlementValidationResult {
+  isValid: boolean;
+  errors: SettlementFormErrors;
+  requestPayload?: CreateSettlementRequest;
+}
+
+export function validateSettlementForm(
+  values: SettlementFormValues,
+  maxAllowedPaise?: bigint | null,
+): SettlementValidationResult {
+  const errors: SettlementFormErrors = {};
+
+  const groupId = values.groupId.trim();
+  if (!groupId) {
+    errors.groupId = 'Group ID is required.';
+  } else if (!isValidUuid(groupId)) {
+    errors.groupId = 'Group ID must be a valid UUID.';
+  }
+
+  const fromUserId = values.fromUserId.trim();
+  if (!fromUserId) {
+    errors.fromUserId = 'Payer (debtor) user ID is required.';
+  } else if (!isValidUuid(fromUserId)) {
+    errors.fromUserId = 'Payer user ID must be a valid UUID.';
+  }
+
+  const toUserId = values.toUserId.trim();
+  if (!toUserId) {
+    errors.toUserId = 'Recipient (creditor) user ID is required.';
+  } else if (!isValidUuid(toUserId)) {
+    errors.toUserId = 'Recipient user ID must be a valid UUID.';
+  } else if (fromUserId && fromUserId.toLowerCase() === toUserId.toLowerCase()) {
+    errors.toUserId = 'Payer and recipient must be different users.';
+  }
+
+  const amountPaise = parseRupeesToPaise(values.amount);
+  if (!values.amount.trim()) {
+    errors.amount = 'Settlement amount is required.';
+  } else if (amountPaise === null) {
+    errors.amount =
+      'Enter a valid amount with at most 2 decimal places (up to 12 digits).';
+  } else if (amountPaise < 1n) {
+    errors.amount = 'Settlement amount must be at least ₹0.01.';
+  } else if (
+    maxAllowedPaise !== undefined &&
+    maxAllowedPaise !== null &&
+    amountPaise > maxAllowedPaise
+  ) {
+    errors.amount = `Settlement amount cannot exceed outstanding debt (${formatPaiseAsRupees(maxAllowedPaise)}).`;
+  }
+
+  const trimmedNote = values.note.trim();
+  if (trimmedNote.length > 255) {
+    errors.note = 'Settlement note must not exceed 255 characters.';
+  }
+
+  const isValid =
+    !errors.groupId &&
+    !errors.fromUserId &&
+    !errors.toUserId &&
+    !errors.amount &&
+    !errors.note;
+
+  if (!isValid || amountPaise === null) {
+    return { isValid: false, errors };
+  }
+
+  return {
+    isValid: true,
+    errors,
+    requestPayload: {
+      groupId,
+      fromUserId,
+      toUserId,
+      amount: formatMinorUnitsToDecimal(amountPaise),
+      note: trimmedNote || undefined,
+    },
+  };
 }

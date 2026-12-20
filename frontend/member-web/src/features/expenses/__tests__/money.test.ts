@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeEqualSplitPreview,
+  formatApiAmountAsRupees,
   formatMinorUnitsToDecimal,
   formatPaiseAsRupees,
   parsePercentageToBasisPoints,
   parseRupeesToPaise,
   sumBigInts,
 } from '../utils/money';
-import { validateExpenseForm, type ExpenseFormValues } from '../utils/validation';
+import {
+  validateExpenseForm,
+  validateSettlementForm,
+  type ExpenseFormValues,
+} from '../utils/validation';
 
 const GROUP_ID = '11111111-1111-4111-8111-111111111111';
 const USER_1 = '22222222-2222-4222-8222-222222222222';
@@ -133,5 +138,56 @@ describe('validateExpenseForm', () => {
     );
     expect(badPctResult.isValid).toBe(false);
     expect(badPctResult.errors.participants).toContain('exceeding 100.00% by 10.00%');
+  });
+});
+
+describe('validateSettlementForm & signed currency formatting', () => {
+  it('formats negative and positive API rupee amounts accurately', () => {
+    expect(formatApiAmountAsRupees(-33.33)).toBe('-₹33.33');
+    expect(formatApiAmountAsRupees('1250.5')).toBe('₹1,250.50');
+  });
+
+  it('validates partial settlement and rejects overpayment or same-user transfers', () => {
+    const valid = validateSettlementForm(
+      {
+        groupId: GROUP_ID,
+        fromUserId: USER_2,
+        toUserId: USER_1,
+        amount: '30.00',
+        note: 'Partial UPI',
+      },
+      5000n,
+    );
+    expect(valid.isValid).toBe(true);
+    expect(valid.requestPayload).toEqual({
+      groupId: GROUP_ID,
+      fromUserId: USER_2,
+      toUserId: USER_1,
+      amount: '30.00',
+      note: 'Partial UPI',
+    });
+
+    const overpay = validateSettlementForm(
+      {
+        groupId: GROUP_ID,
+        fromUserId: USER_2,
+        toUserId: USER_1,
+        amount: '50.01',
+        note: '',
+      },
+      5000n,
+    );
+    expect(overpay.isValid).toBe(false);
+    expect(overpay.errors.amount).toContain('₹50.00');
+
+    const sameUser = validateSettlementForm({
+      groupId: GROUP_ID,
+      fromUserId: USER_1,
+      toUserId: USER_1,
+      amount: '10.00',
+      note: '',
+    });
+    expect(sameUser.isValid).toBe(false);
+    expect(sameUser.errors.toUserId).toContain('different');
   });
 });

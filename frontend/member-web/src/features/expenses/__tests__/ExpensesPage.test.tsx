@@ -1,11 +1,17 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../../../app/providers/AuthProvider';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { expenseApi } from '../api/expenseApi';
 import { ExpensesPage } from '../pages/ExpensesPage';
-import type { ExpenseResponse } from '../types/expense';
+import type {
+  ExpenseResponse,
+  GroupBalanceSummaryResponse,
+  ParticipantBalanceDetailResponse,
+  SettlementResponse,
+  SimplifiedDebtsResponse,
+} from '../types/expense';
 
 const GROUP_ID = '11111111-1111-4111-8111-111111111111';
 const USER_1 = '22222222-2222-4222-8222-222222222222';
@@ -44,14 +50,91 @@ const SAMPLE_EXPENSE: ExpenseResponse = {
   ],
 };
 
-function renderExpensesPage(props?: { groupId?: string }) {
+const SAMPLE_BALANCES: GroupBalanceSummaryResponse = {
+  groupId: GROUP_ID,
+  totalExpenseAmount: 100.0,
+  totalSettledAmount: 0.0,
+  netBalanceSum: 0.0,
+  balances: [
+    {
+      userId: USER_1,
+      totalPaid: 100.0,
+      totalShare: 60.0,
+      totalSettlementsPaid: 0.0,
+      totalSettlementsReceived: 0.0,
+      netBalance: 40.0,
+      status: 'CREDITOR',
+    },
+    {
+      userId: USER_2,
+      totalPaid: 0.0,
+      totalShare: 40.0,
+      totalSettlementsPaid: 0.0,
+      totalSettlementsReceived: 0.0,
+      netBalance: -40.0,
+      status: 'DEBTOR',
+    },
+  ],
+  whoOwesWhom: [{ fromUserId: USER_2, toUserId: USER_1, amount: 40.0 }],
+};
+
+const SAMPLE_SIMPLIFIED: SimplifiedDebtsResponse = {
+  groupId: GROUP_ID,
+  transactionCount: 1,
+  totalDebtAmount: 40.0,
+  debts: [{ fromUserId: USER_2, toUserId: USER_1, amount: 40.0 }],
+};
+
+const SAMPLE_PARTICIPANT_DETAIL: ParticipantBalanceDetailResponse = {
+  groupId: GROUP_ID,
+  userId: USER_1,
+  totalPaid: 100.0,
+  totalShare: 60.0,
+  totalSettlementsPaid: 0.0,
+  totalSettlementsReceived: 0.0,
+  netBalance: 40.0,
+  status: 'CREDITOR',
+  owes: [],
+  owedBy: [{ fromUserId: USER_2, toUserId: USER_1, amount: 40.0 }],
+};
+
+const SAMPLE_SETTLEMENT: SettlementResponse = {
+  id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  groupId: GROUP_ID,
+  fromUserId: USER_2,
+  toUserId: USER_1,
+  amount: 25.0,
+  status: 'PARTIAL',
+  note: 'Part 1',
+  idempotencyKey: null,
+  recordedByUserId: USER_2,
+  settledAt: '2026-12-20T10:00:00Z',
+  createdAt: '2026-12-20T10:00:00Z',
+};
+
+function renderExpensesPage(props?: {
+  groupId?: string;
+  authenticatedUserId?: string;
+  passMembers?: boolean;
+}) {
+  const initialSession = props?.authenticatedUserId
+    ? {
+        accessToken: 'jwt-token-123',
+        user: {
+          id: props.authenticatedUserId,
+          email: 'member@circleup.test',
+          roles: ['ROLE_USER'],
+        },
+      }
+    : null;
+
   return render(
     <MemoryRouter>
-      <AuthProvider>
+      <AuthProvider initialSession={initialSession}>
         <ExpensesPage
           groupId={props?.groupId}
-          members={MEMBERS}
-          currentUserId={USER_1}
+          members={props?.passMembers === false ? undefined : MEMBERS}
+          currentUserId={props?.authenticatedUserId ? undefined : USER_1}
         />
       </AuthProvider>
     </MemoryRouter>,
@@ -59,6 +142,16 @@ function renderExpensesPage(props?: { groupId?: string }) {
 }
 
 describe('ExpensesPage', () => {
+  beforeEach(() => {
+    vi.spyOn(expenseApi, 'getGroupBalances').mockResolvedValue(SAMPLE_BALANCES);
+    vi.spyOn(expenseApi, 'getSimplifiedDebts').mockResolvedValue(SAMPLE_SIMPLIFIED);
+    vi.spyOn(expenseApi, 'getParticipantBalance').mockResolvedValue(
+      SAMPLE_PARTICIPANT_DETAIL,
+    );
+    vi.spyOn(expenseApi, 'listGroupSettlements').mockResolvedValue([]);
+    vi.spyOn(expenseApi, 'listParticipantSettlements').mockResolvedValue([]);
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -89,6 +182,53 @@ describe('ExpensesPage', () => {
         screen.getByRole('heading', { name: 'No expenses recorded yet' }),
       ).toBeInTheDocument();
     });
+  });
+
+  it('connects with AuthContext and Group Service to load user groups and map group members', async () => {
+    const groupsSpy = vi
+      .spyOn(expenseApi, 'listGroupsForMember')
+      .mockResolvedValueOnce([
+        {
+          groupId: GROUP_ID,
+          name: 'Goa Trip',
+          description: 'Beach expenses',
+          createdByUserId: USER_1,
+          createdAt: '2026-12-20T09:00:00Z',
+        },
+      ]);
+    const detailsSpy = vi
+      .spyOn(expenseApi, 'getGroupDetails')
+      .mockResolvedValueOnce({
+        groupId: GROUP_ID,
+        name: 'Goa Trip',
+        description: 'Beach expenses',
+        createdByUserId: USER_1,
+        createdAt: '2026-12-20T09:00:00Z',
+        members: [
+          { userId: USER_1, role: 'OWNER', memberSince: null },
+          { userId: USER_2, role: 'MEMBER', memberSince: null },
+        ],
+      });
+    const listSpy = vi
+      .spyOn(expenseApi, 'listByGroup')
+      .mockResolvedValueOnce([SAMPLE_EXPENSE]);
+
+    renderExpensesPage({ authenticatedUserId: USER_1, passMembers: false });
+
+    await waitFor(() => {
+      expect(groupsSpy).toHaveBeenCalledWith(USER_1);
+    });
+
+    const select = await screen.findByLabelText('Select Group');
+    fireEvent.change(select, { target: { value: GROUP_ID } });
+
+    await waitFor(() => {
+      expect(detailsSpy).toHaveBeenCalledWith(GROUP_ID);
+      expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Goa Trip — Expenses' }),
+    ).toBeInTheDocument();
   });
 
   it('displays dashboard totals, opens details modal, and creates an expense with validation', async () => {
@@ -125,7 +265,6 @@ describe('ExpensesPage', () => {
     });
     expect(screen.getAllByText('Weekend cab').length).toBeGreaterThanOrEqual(1);
 
-    // View details
     fireEvent.click(screen.getByRole('button', { name: 'View' }));
     await waitFor(() => {
       expect(getSpy).toHaveBeenCalledWith(SAMPLE_EXPENSE.id);
@@ -139,7 +278,6 @@ describe('ExpensesPage', () => {
       within(detailsDialog).getAllByRole('button', { name: 'Close' })[0],
     );
 
-    // Add expense + client validation check before submit
     fireEvent.click(screen.getAllByRole('button', { name: 'Add Expense' })[0]);
     const formDialog = screen.getByRole('dialog');
     fireEvent.click(
@@ -174,6 +312,69 @@ describe('ExpensesPage', () => {
     });
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('displays balances, simplified debts, and records a settlement with actor header', async () => {
+    vi.spyOn(expenseApi, 'listByGroup').mockResolvedValue([SAMPLE_EXPENSE]);
+    const recordSpy = vi
+      .spyOn(expenseApi, 'recordSettlement')
+      .mockResolvedValueOnce(SAMPLE_SETTLEMENT);
+    const groupSettlementsSpy = vi
+      .spyOn(expenseApi, 'listGroupSettlements')
+      .mockResolvedValue([SAMPLE_SETTLEMENT]);
+    const mySettlementsSpy = vi
+      .spyOn(expenseApi, 'listParticipantSettlements')
+      .mockResolvedValue([SAMPLE_SETTLEMENT]);
+
+    renderExpensesPage({ groupId: GROUP_ID, authenticatedUserId: USER_2 });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Balances & Simplified Debts/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Who Owes Whom (Simplified Debts)' }),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('-₹40.00').length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settle' }));
+    const settleDialog = screen.getByRole('dialog');
+    const amountInput = within(settleDialog).getByLabelText(
+      /Settlement Amount \(₹\)/i,
+    );
+    fireEvent.change(amountInput, { target: { value: '25.00' } });
+    fireEvent.change(within(settleDialog).getByLabelText(/Note/i), {
+      target: { value: 'Part 1' },
+    });
+    fireEvent.click(
+      within(settleDialog).getByRole('button', { name: 'Confirm Settlement' }),
+    );
+
+    await waitFor(() => {
+      expect(recordSpy).toHaveBeenCalledWith(
+        {
+          groupId: GROUP_ID,
+          fromUserId: USER_2,
+          toUserId: USER_1,
+          amount: '25.00',
+          note: 'Part 1',
+        },
+        USER_2,
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settlements' }));
+    await waitFor(() => {
+      expect(groupSettlementsSpy).toHaveBeenCalledWith(GROUP_ID);
+    });
+    expect(await screen.findByText('PARTIAL')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'My Settlements' }));
+    await waitFor(() => {
+      expect(mySettlementsSpy).toHaveBeenCalledWith(GROUP_ID, USER_2);
     });
   });
 
@@ -214,7 +415,6 @@ describe('ExpensesPage', () => {
       );
     });
 
-    // First submit triggers mocked backend error
     fireEvent.click(
       within(editDialog).getByRole('button', { name: 'Save Changes' }),
     );
@@ -235,7 +435,6 @@ describe('ExpensesPage', () => {
       expect(updateSpy).toHaveBeenCalledTimes(2);
     });
 
-    // Delete flow (wait for post-update list reload to complete)
     const deleteButton = await screen.findByRole('button', { name: 'Delete' });
     fireEvent.click(deleteButton);
     const deleteDialog = screen.getByRole('dialog');
@@ -255,7 +454,9 @@ describe('ExpensesPage', () => {
     vi.spyOn(expenseApi, 'listByGroup')
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([SAMPLE_EXPENSE]);
-    const createSpy = vi.spyOn(expenseApi, 'create').mockResolvedValueOnce(SAMPLE_EXPENSE);
+    const createSpy = vi
+      .spyOn(expenseApi, 'create')
+      .mockResolvedValueOnce(SAMPLE_EXPENSE);
 
     renderExpensesPage({ groupId: GROUP_ID });
 
@@ -275,7 +476,6 @@ describe('ExpensesPage', () => {
       target: { value: '100.00' },
     });
 
-    // Switch to Fixed Amount and enter mismatched amounts
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Fixed Amount' }));
     const amountInputs = within(dialog).getAllByLabelText(/^Amount \(₹\)$/i);
     expect(amountInputs).toHaveLength(2);
@@ -287,11 +487,9 @@ describe('ExpensesPage', () => {
     expect(
       within(dialog).getByText(/₹10\.00 less than total ₹100\.00/i),
     ).toBeInTheDocument();
-    // User inputs preserved untouched
     expect(amountInputs[0]).toHaveValue('40.00');
     expect(amountInputs[1]).toHaveValue('50.00');
 
-    // Switch to Percentage and submit valid 60.00% + 40.00%
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Percentage' }));
     const pctInputs = within(dialog).getAllByLabelText(/Percentage \(%\)/i);
     expect(pctInputs).toHaveLength(2);

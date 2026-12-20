@@ -107,11 +107,28 @@ export function formatPaiseAsRupees(paise: bigint): string {
  * Formats a raw API decimal value (number or string) as Indian Rupees (₹).
  */
 export function formatApiAmountAsRupees(rawValue: string | number): string {
-  const paise = parseRupeesToPaise(rawValue);
+  const raw = String(rawValue).trim();
+  const isNegative = raw.startsWith('-');
+  const unsigned = isNegative ? raw.slice(1) : raw;
+  const paise = parseRupeesToPaise(unsigned);
   if (paise === null) {
-    return `₹${String(rawValue)}`;
+    return isNegative ? `-₹${unsigned}` : `₹${unsigned}`;
   }
-  return formatPaiseAsRupees(paise);
+  return formatPaiseAsRupees(isNegative ? -paise : paise);
+}
+
+/**
+ * Parses an optionally signed API decimal amount into exact BigInt paise.
+ */
+export function parseSignedRupeesToPaise(rawValue: string | number): bigint | null {
+  const raw = String(rawValue).trim();
+  const isNegative = raw.startsWith('-');
+  const unsigned = isNegative ? raw.slice(1) : raw;
+  const paise = parseRupeesToPaise(unsigned);
+  if (paise === null) {
+    return null;
+  }
+  return isNegative ? -paise : paise;
 }
 
 /**

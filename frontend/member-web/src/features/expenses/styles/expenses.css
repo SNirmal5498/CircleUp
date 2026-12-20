@@ -371,6 +371,65 @@
   font-size: 0.8125rem;
 }
 
+.cu-expenses-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cu-space-2);
+  border-bottom: 1px solid var(--cu-color-border);
+  padding-bottom: var(--cu-space-3);
+}
+
+.cu-expenses-tab {
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--cu-radius-sm);
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cu-expenses-tab--active {
+  background-color: var(--cu-color-primary-soft);
+  border-color: var(--cu-color-primary);
+  color: var(--cu-color-primary);
+  font-weight: 600;
+}
+
+.cu-expenses-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-4);
+}
+
+.cu-expenses-debt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-2);
+}
+
+.cu-expenses-debt-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cu-space-3);
+  padding: var(--cu-space-3) var(--cu-space-4);
+  border-radius: var(--cu-radius-sm);
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface-muted);
+}
+
+.cu-expenses-participant-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-4);
+}
+
 @media (max-width: 640px) {
   .cu-expenses-form-grid,
   .cu-expenses-split-tabs,
