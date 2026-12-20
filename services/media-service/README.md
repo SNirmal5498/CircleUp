@@ -1,12 +1,13 @@
 # CircleUp Media Service (`media-service`)
 
-Album and media metadata microservice for CircleUp (`server.port=8087`, base path `/api/media`), built with Java 21, Spring Boot `4.2.0`, Spring Security (validation-only HS256 JWT), Spring Data JPA, Flyway, PostgreSQL (`circleup_wxgv`, `media_service` schema), and MinIO object storage.
+Album and media metadata microservice for CircleUp (`server.port=8087`, base path `/api/media`), built with Java 21, Spring Boot `4.2.0`, Spring Security (validation-only HS256 JWT), Spring Data JPA, Flyway, PostgreSQL (`circleup` default shared database, `media_service` schema), and MinIO object storage.
 
 ---
 
 ## Database & Migrations
 
-- **Database:** Shared PostgreSQL `circleup_wxgv` (`sslmode=require`)
+- **Database:** Shared PostgreSQL `circleup` (`DB_NAME` default `circleup`, `sslmode=require` via `DB_SSL_MODE`)
+- **Connection Pool:** Bounded HikariCP (`media-service-hikari`, `maximum-pool-size=5`, `minimum-idle=1`, `connection-timeout=10000`, `idle-timeout=180000`, `max-lifetime=300000`, `keepalive-time=60000`)
 - **Schema:** `media_service` (`spring.flyway.create-schemas=false`, `spring.jpa.hibernate.ddl-auto=validate`)
 - **Migration:** [`V1__init_media_schema.sql`](src/main/resources/db/migration/V1__init_media_schema.sql)
   - `albums` — group-scoped albums (`GROUP_MEMBERS` / `PRIVATE`), unique `(id, group_id)` constraint, indexes on `(group_id, created_at DESC)` and `created_by`.
@@ -20,12 +21,20 @@ Configured in [application.properties](src/main/resources/application.properties
 
 | Variable | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `DB_HOST` | Yes (unless `MEDIA_DB_URL` set) | — | PostgreSQL host |
+| `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
-| `DB_NAME` | Yes (unless `MEDIA_DB_URL` set) | — | Shared PostgreSQL database (`circleup_wxgv`) |
-| `MEDIA_DB_URL` | No | Constructed from `DB_*` | Optional full JDBC URL override (`currentSchema=media_service&sslmode=require`) |
+| `DB_NAME` | No | `circleup` | Shared PostgreSQL database name |
+| `DB_SSL_MODE` | No | `require` | PostgreSQL SSL mode |
+| `MEDIA_DB_URL` | No | Constructed from `DB_*` | Optional full JDBC URL override (`currentSchema=media_service`) |
 | `MEDIA_DB_USERNAME` | **Yes** | — | PostgreSQL username (`circleup_agent4`) |
 | `MEDIA_DB_PASSWORD` | **Yes** | — | PostgreSQL password |
+| `MEDIA_DB_POOL_NAME` | No | `media-service-hikari` | HikariCP pool name |
+| `MEDIA_DB_POOL_MAX_SIZE` | No | `5` | Maximum HikariCP pool size |
+| `MEDIA_DB_POOL_MIN_IDLE` | No | `1` | Minimum idle HikariCP connections |
+| `MEDIA_DB_POOL_CONNECTION_TIMEOUT_MS` | No | `10000` | HikariCP connection timeout (ms) |
+| `MEDIA_DB_POOL_IDLE_TIMEOUT_MS` | No | `180000` | HikariCP idle timeout (ms) |
+| `MEDIA_DB_POOL_MAX_LIFETIME_MS` | No | `300000` | HikariCP max lifetime (ms) |
+| `MEDIA_DB_POOL_KEEPALIVE_TIME_MS` | No | `60000` | HikariCP keepalive interval (ms) |
 | `CIRCLEUP_JWT_SECRET` | **Yes** | *(fallback `JWT_SECRET`)* | HS256 shared secret (raw UTF-8, `>= 32` bytes) |
 | `JWT_ISSUER` | No | `circleup-auth-service` | Expected JWT `iss` claim |
 | `MINIO_ENDPOINT` | For storage ops | `http://localhost:9000` | Internal MinIO endpoint (stat/delete) |
