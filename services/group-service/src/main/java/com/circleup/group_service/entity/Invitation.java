@@ -12,7 +12,7 @@ import jakarta.persistence.Table;
  * status values: PENDING -> ACCEPTED or DECLINED.
  */
 @Entity
-@Table(name = "invitations")
+@Table(name = "invitations", schema = "group_service")
 public class Invitation {
 
     @Id

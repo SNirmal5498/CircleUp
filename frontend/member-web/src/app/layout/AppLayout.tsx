@@ -58,6 +58,12 @@ function getPageTitle(pathname: string): string {
       return 'Dashboard';
     case '/workspace':
       return 'Member Workspace';
+    case '/profile':
+      return 'Profile';
+    case '/groups':
+      return 'Groups';
+    case '/invitations':
+      return 'Invitations';
     case '/media':
       return 'Media Albums';
     case '/unauthorized':

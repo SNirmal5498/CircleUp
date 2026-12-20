@@ -62,19 +62,30 @@ public class RefreshTokenCookieSupport {
 	}
 
 	/**
-	 * Validates the Origin (or Referer origin) header against configured allowed origins
-	 * when present, defending cookie-authenticated POST endpoints against cross-site requests.
+	 * Validates the Origin (or Referer origin) header against configured allowed origins.
+	 * Rejects malformed headers always, and rejects missing Origin/Referer headers when
+	 * requireOriginHeader is enabled (true in production).
 	 */
 	public void assertAllowedOrigin(HttpServletRequest request) {
-		String origin = request.getHeader(HttpHeaders.ORIGIN);
-		if (origin == null || origin.isBlank()) {
-			origin = extractOriginFromReferer(request.getHeader(HttpHeaders.REFERER));
-		}
-		if (origin == null || origin.isBlank()) {
+		String rawOrigin = request.getHeader(HttpHeaders.ORIGIN);
+		String rawReferer = request.getHeader(HttpHeaders.REFERER);
+
+		String resolvedOrigin;
+		if (rawOrigin != null && !rawOrigin.isBlank()) {
+			resolvedOrigin = rawOrigin;
+		} else if (rawReferer != null && !rawReferer.isBlank()) {
+			resolvedOrigin = extractOriginFromReferer(rawReferer);
+			if (resolvedOrigin == null) {
+				throw new ForbiddenOriginException("Request origin is malformed.");
+			}
+		} else {
+			if (properties.isRequireOriginHeader()) {
+				throw new ForbiddenOriginException("Request origin header is required.");
+			}
 			return;
 		}
 
-		String normalized = normalizeOrigin(origin);
+		String normalized = normalizeOrigin(resolvedOrigin);
 		boolean allowed = properties.getAllowedOrigins().stream()
 				.map(RefreshTokenCookieSupport::normalizeOrigin)
 				.anyMatch(normalized::equals);

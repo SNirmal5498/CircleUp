@@ -16,6 +16,8 @@ public interface RefreshTokenStore {
 
 	void revokeFamily(String familyId);
 
+	void revokeAllForUser(UUID userId);
+
 	record IssuedRefreshToken(String rawToken, String familyId, Duration maxAge) {
 	}
 

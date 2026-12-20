@@ -14,6 +14,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
@@ -123,6 +124,64 @@ public class GlobalExceptionHandler {
 		);
 	}
 
+	@ExceptionHandler(InvalidPasswordChangeException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidPasswordChange(
+			InvalidPasswordChangeException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.BAD_REQUEST,
+				InvalidPasswordChangeException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(InvalidVerificationTokenException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidVerificationToken(
+			InvalidVerificationTokenException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.BAD_REQUEST,
+				InvalidVerificationTokenException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(InvalidPasswordResetTokenException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidPasswordResetToken(
+			InvalidPasswordResetTokenException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.BAD_REQUEST,
+				InvalidPasswordResetTokenException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(EmailDeliveryException.class)
+	public ResponseEntity<ApiErrorResponse> handleEmailDelivery(
+			EmailDeliveryException ex,
+			HttpServletRequest request
+	) {
+		log.error("Email delivery failure for {} {} ({})",
+				request.getMethod(), request.getRequestURI(), ex.getClass().getSimpleName());
+		return buildResponse(
+				HttpStatus.SERVICE_UNAVAILABLE,
+				EmailDeliveryException.ERROR_CODE,
+				"Unable to send verification email right now. Please try again later.",
+				request,
+				List.of()
+		);
+	}
+
 	@ExceptionHandler(ForbiddenOriginException.class)
 	public ResponseEntity<ApiErrorResponse> handleForbiddenOrigin(
 			ForbiddenOriginException ex,
@@ -186,6 +245,62 @@ public class GlobalExceptionHandler {
 		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
 				.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
 				.body(body);
+	}
+
+	@ExceptionHandler(UserNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleUserNotFound(
+			UserNotFoundException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.NOT_FOUND,
+				UserNotFoundException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(AdminOperationNotAllowedException.class)
+	public ResponseEntity<ApiErrorResponse> handleAdminOperationNotAllowed(
+			AdminOperationNotAllowedException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.CONFLICT,
+				AdminOperationNotAllowedException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(InvalidAdminRequestException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidAdminRequest(
+			InvalidAdminRequestException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.BAD_REQUEST,
+				InvalidAdminRequestException.ERROR_CODE,
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
+	public ResponseEntity<ApiErrorResponse> handleTypeMismatch(
+			MethodArgumentTypeMismatchException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.BAD_REQUEST,
+				"INVALID_PARAMETER",
+				"Invalid value for parameter '" + ex.getName() + "'.",
+				request,
+				List.of()
+		);
 	}
 
 	@ExceptionHandler(NoResourceFoundException.class)

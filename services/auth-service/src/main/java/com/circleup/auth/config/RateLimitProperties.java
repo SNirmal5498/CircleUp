@@ -38,6 +38,30 @@ public class RateLimitProperties {
 
 	@Valid
 	@NotNull
+	private EndpointLimit resendVerification = new EndpointLimit(3, Duration.ofMinutes(5));
+
+	@Valid
+	@NotNull
+	private EndpointLimit forgotPassword = new EndpointLimit(3, Duration.ofMinutes(15));
+
+	@Valid
+	@NotNull
+	private EndpointLimit verifyEmail = new EndpointLimit(10, Duration.ofMinutes(5));
+
+	@Valid
+	@NotNull
+	private EndpointLimit resetPassword = new EndpointLimit(5, Duration.ofMinutes(15));
+
+	@Valid
+	@NotNull
+	private EndpointLimit changePassword = new EndpointLimit(10, Duration.ofMinutes(5));
+
+	@Valid
+	@NotNull
+	private EndpointLimit admin = new EndpointLimit(60, Duration.ofMinutes(1));
+
+	@Valid
+	@NotNull
 	private BruteForceConfig bruteForce = new BruteForceConfig();
 
 	public boolean isEnabled() {
@@ -99,6 +123,54 @@ public class RateLimitProperties {
 
 	public void setRefresh(EndpointLimit refresh) {
 		this.refresh = refresh;
+	}
+
+	public EndpointLimit getResendVerification() {
+		return resendVerification;
+	}
+
+	public void setResendVerification(EndpointLimit resendVerification) {
+		this.resendVerification = resendVerification;
+	}
+
+	public EndpointLimit getForgotPassword() {
+		return forgotPassword;
+	}
+
+	public void setForgotPassword(EndpointLimit forgotPassword) {
+		this.forgotPassword = forgotPassword;
+	}
+
+	public EndpointLimit getVerifyEmail() {
+		return verifyEmail;
+	}
+
+	public void setVerifyEmail(EndpointLimit verifyEmail) {
+		this.verifyEmail = verifyEmail;
+	}
+
+	public EndpointLimit getResetPassword() {
+		return resetPassword;
+	}
+
+	public void setResetPassword(EndpointLimit resetPassword) {
+		this.resetPassword = resetPassword;
+	}
+
+	public EndpointLimit getChangePassword() {
+		return changePassword;
+	}
+
+	public void setChangePassword(EndpointLimit changePassword) {
+		this.changePassword = changePassword;
+	}
+
+	public EndpointLimit getAdmin() {
+		return admin;
+	}
+
+	public void setAdmin(EndpointLimit admin) {
+		this.admin = admin;
 	}
 
 	public BruteForceConfig getBruteForce() {

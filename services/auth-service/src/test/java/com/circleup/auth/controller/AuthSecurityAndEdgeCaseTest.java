@@ -5,6 +5,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.circleup.auth.config.JwtProperties;
 import com.circleup.auth.model.AuthUser;
+import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.security.JwtService;
 import io.jsonwebtoken.Jwts;
@@ -167,7 +168,10 @@ class AuthSecurityAndEdgeCaseTest {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
-		String token = jwtService.generateAccessToken("user-123", List.of("ROLE_USER"));
+		AuthUser methodUser = authUserRepository.saveAndFlush(
+				new AuthUser("method.check." + System.nanoTime() + "@circleup.local", "$2a$10$hashhashhashhashhashhashhashhashhashhashhashhash", PlatformRole.ROLE_USER)
+		);
+		String token = jwtService.generateAccessToken(methodUser.getId().toString(), List.of("ROLE_USER"), methodUser.getTokenVersion());
 		mockMvc.perform(get("/api/auth/register")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isMethodNotAllowed())
@@ -251,7 +255,10 @@ class AuthSecurityAndEdgeCaseTest {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
-		String token = jwtService.generateAccessToken("user-123", List.of("ROLE_USER"));
+		AuthUser methodUser = authUserRepository.saveAndFlush(
+				new AuthUser("method.check." + System.nanoTime() + "@circleup.local", "$2a$10$hashhashhashhashhashhashhashhashhashhashhashhash", PlatformRole.ROLE_USER)
+		);
+		String token = jwtService.generateAccessToken(methodUser.getId().toString(), List.of("ROLE_USER"), methodUser.getTokenVersion());
 		mockMvc.perform(get("/api/auth/login")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isMethodNotAllowed())
@@ -325,11 +332,17 @@ class AuthSecurityAndEdgeCaseTest {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
 
+		AuthUser roleTestUser = authUserRepository.saveAndFlush(
+				new AuthUser("role.claims." + System.nanoTime() + "@circleup.local", "$2a$10$hashhashhashhashhashhashhashhashhashhashhashhash", PlatformRole.ROLE_USER)
+		);
+		String roleTestUserId = roleTestUser.getId().toString();
+
 		// Non-list roles claim must not grant escalated authorities or throw 500
 		String nonListRolesToken = Jwts.builder()
 				.issuer(jwtProperties.getIssuer())
-				.subject("user-abc")
+				.subject(roleTestUserId)
 				.claim("tokenType", "ACCESS")
+				.claim("ver", 0L)
 				.claim("roles", "ROLE_ADMIN")
 				.issuedAt(Date.from(now))
 				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))
@@ -338,14 +351,15 @@ class AuthSecurityAndEdgeCaseTest {
 
 		mockMvc.perform(get("/api/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + nonListRolesToken))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.id").value("user-abc"))
+				.andExpect(jsonPath("$.id").value(roleTestUserId))
 				.andExpect(jsonPath("$.roles").isEmpty());
 
 		// Mixed invalid entries inside roles list are ignored safely
 		String mixedRolesToken = Jwts.builder()
 				.issuer(jwtProperties.getIssuer())
-				.subject("user-abc")
+				.subject(roleTestUserId)
 				.claim("tokenType", "ACCESS")
+				.claim("ver", 0L)
 				.claim("roles", Arrays.asList("ROLE_USER", "", "  ", 99, null))
 				.issuedAt(Date.from(now))
 				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))

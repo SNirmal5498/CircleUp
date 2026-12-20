@@ -1,6 +1,7 @@
 package com.circleup.group_service.service;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -86,6 +87,14 @@ public class InvitationService {
     @Transactional(readOnly = true)
     public InvitationResponseDTO getInvitationById(String invitationId) {
         return toResponse(requireInvitation(invitationId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<InvitationResponseDTO> listInvitationsForUser(String inviteeUserId) {
+        return invitationRepository.findByInviteeUserIdOrderByCreatedAtDesc(inviteeUserId)
+                .stream()
+                .map(this::toResponse)
+                .toList();
     }
 
     @Transactional

@@ -67,14 +67,137 @@ server {
         proxy_intercept_errors off;
     }
 
-    # Group Service placeholder (Agent 2 — pending finalized API contract)
-    location ^~ /api/groups {
-        return 503;
+    # Auth Service admin routes (Agent 1)
+    location ^~ /api/admin/ {
+        limit_req zone=auth_edge burst=30 nodelay;
+
+        set $auth_upstream "http://${AUTH_UPSTREAM_HOST}:8081";
+        proxy_pass $auth_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+
+        # Overwrite client-supplied forwarding headers safely using the TCP peer address
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        # Avoid duplicate headers when Auth Service also emits standard security/correlation headers
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    15s;
+        proxy_intercept_errors off;
     }
 
-    # Media Service placeholder (Agent 4 — pending finalized API contract)
+    # User Service routes (Agent 2 — Profile API; container port 8081)
+    location ^~ /api/users {
+        set $user_upstream "http://${USER_UPSTREAM_HOST}:8081";
+        proxy_pass $user_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    15s;
+        proxy_intercept_errors off;
+    }
+
+    # Group Service routes (Agent 2 — Groups & Invitations API; container port 8083)
+    location ^~ /api/groups {
+        set $group_upstream "http://${GROUP_UPSTREAM_HOST}:8083";
+        proxy_pass $group_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    15s;
+        proxy_intercept_errors off;
+    }
+
+    location ^~ /api/invitations {
+        set $group_upstream "http://${GROUP_UPSTREAM_HOST}:8083";
+        proxy_pass $group_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    15s;
+        proxy_intercept_errors off;
+    }
+
+    # Media Service routes (Agent 4 — Media & Albums API; container port 8087)
     location ^~ /api/media {
-        return 503;
+        set $media_upstream "http://${MEDIA_UPSTREAM_HOST}:8087";
+        proxy_pass $media_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    15s;
+        proxy_read_timeout    30s;
+        proxy_intercept_errors off;
     }
 
     # Unknown API routes return ADR 0001 JSON 404

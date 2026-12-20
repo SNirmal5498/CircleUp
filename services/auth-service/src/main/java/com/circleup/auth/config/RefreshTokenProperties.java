@@ -28,6 +28,8 @@ public class RefreshTokenProperties {
 
 	private boolean cookieSecure = true;
 
+	private boolean requireOriginHeader = false;
+
 	@NotNull
 	private Duration expiration = Duration.ofDays(7);
 
@@ -78,6 +80,14 @@ public class RefreshTokenProperties {
 
 	public void setCookieSecure(boolean cookieSecure) {
 		this.cookieSecure = cookieSecure;
+	}
+
+	public boolean isRequireOriginHeader() {
+		return requireOriginHeader;
+	}
+
+	public void setRequireOriginHeader(boolean requireOriginHeader) {
+		this.requireOriginHeader = requireOriginHeader;
 	}
 
 	public Duration getExpiration() {

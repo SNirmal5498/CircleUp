@@ -96,6 +96,27 @@ class UserControllerTest {
     }
 
     @Test
+    void createUserPreservesExplicitAuthUserIdFromJson() throws Exception {
+        when(userService.createUser(eq(new UserCreateRequestDTO(
+                "203ebde0-6f11-41eb-a3bc-000000000000", "Alice", "alice@example.com", null, null))))
+                .thenReturn(sampleDto("203ebde0-6f11-41eb-a3bc-000000000000"));
+
+        String body = """
+                {
+                  "userId": "203ebde0-6f11-41eb-a3bc-000000000000",
+                  "fullName": "Alice",
+                  "email": "alice@example.com"
+                }
+                """;
+
+        mockMvc.perform(post("/api/users")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userId").value("203ebde0-6f11-41eb-a3bc-000000000000"));
+    }
+
+    @Test
     void createUserRejectsInvalidEmailWith400Envelope() throws Exception {
         String body = """
                 {

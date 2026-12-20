@@ -98,8 +98,8 @@ public class RedisLoginAttemptService implements LoginAttemptTracker {
 			);
 
 			if (activated != null && activated == 1L) {
-				log.warn("Login brute-force cooldown activated for clientIp={} cooldownSeconds={}",
-						sanitizeIp(clientIp), Math.max(1L, config.getCooldown().toSeconds()));
+				log.warn("Login brute-force cooldown activated for clientIpHash={} cooldownSeconds={}",
+						RateLimitSupport.ipLogHash(clientIp), Math.max(1L, config.getCooldown().toSeconds()));
 			}
 		} catch (DataAccessException ex) {
 			handleRedisFailure("recordFailure", ex);

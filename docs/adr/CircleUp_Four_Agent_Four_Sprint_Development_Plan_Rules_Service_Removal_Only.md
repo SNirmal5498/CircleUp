@@ -32,7 +32,7 @@ moderation.
 -   Media uploads and albums
 -   Location sharing
 -   Notifications
--   Platform rules and moderation reports
+-   Platform policy documentation, domain-level rule enforcement, and moderation reports
 -   Call authorization and signaling integration
 -   Docker-based local development and CI
 
@@ -135,7 +135,7 @@ concrete requirement and working implementation justify it.
   Event Service           Events, RSVP, event     Agent 3
                           schedules               
 
-  Rule Service            Configurable            Agent 3
+  Platform policy coordination            Configurable            Agent 3
                           platform/group          
                           restrictions            
 
@@ -162,6 +162,8 @@ concrete requirement and working implementation justify it.
 **Ownership means implementation and maintenance responsibility, not
 exclusive access to the whole repository.** Other agents consume a
 service through its published API and must not edit its source folders.
+
+**Domain rules decision:** There is no standalone Rules Service or `rule_service` schema. Each domain service defines and enforces its own rules: authentication/security in Auth Service (Agent 1); profile/privacy in User Service and group/membership/invitation rules in Group Service (Agent 2); expense/split/settlement rules in Expense Service and event/RSVP rules in Event Service (Agent 3); media/upload/access rules in Media Service, location-sharing/privacy rules in Location Service, notification preference/delivery rules in Notification Service, call/access/lifecycle rules in Call Service, and report/moderation policies in Report Service (Agent 4). Agent 3 coordinates the Admin Portal policy configuration UI and cross-domain policy documentation; it does not own or implement a standalone policy backend.
 
 ------------------------------------------------------------------------
 
@@ -232,28 +234,28 @@ frontend/member-web/src/features/invitations/**
 **Must not edit:** Auth Service, gateway, root Docker Compose, root
 frontend routing/bootstrap, or other agents' service folders.
 
-### Agent 3 --- Expense, Event and Rules Domain Lead
+### Agent 3 --- Expense, Event and Platform Policy Coordination Lead
 
-**Primary role:** Group activities and financial record workflows.
+**Primary role:** Group activities, financial record workflows, and platform policy definition/coordination. No standalone Rules backend service.
 
 **Owns these paths:**
 
 ``` text
 services/expense-service/**
 services/event-service/**
-services/rule-service/**
 frontend/member-web/src/features/expenses/**
 frontend/member-web/src/features/events/**
-frontend/admin-portal/src/features/rules/**
+frontend/admin-portal/src/features/policies/**
 ```
 
 **Responsibilities:**
 
+-   Implement and enforce expense/event domain rules inside Expense and Event Services. Coordinate any cross-domain policy requirements with the relevant service owners; do not create a standalone Rules backend service.
 -   Expense creation and editing
 -   Equal, fixed/custom and percentage split calculations
 -   Balance summaries and settlement records (recordkeeping only)
 -   Event creation, RSVP and scheduling
--   Rule configuration and validation policies
+-   Define expense/event policies and coordinate cross-domain policy requirements with the owning service agents; do not create a standalone Rules backend
 -   Financial calculation tests and domain integration tests
 -   Feature-level frontend pages/components in owned folders
 
@@ -292,7 +294,7 @@ frontend/admin-portal/src/features/reports/**
 -   Supporting service tests and feature-level frontend components
 
 **Must not edit:** Root Docker Compose, NGINX routes, root frontend
-routing/bootstrap, Auth/User/Group/Expense/Event/Rule source folders.
+routing/bootstrap, Auth/User/Group/Expense/Event/platform policy backend/service source folders.
 Request Agent 1 to integrate infrastructure changes into root Compose.
 
 ------------------------------------------------------------------------
@@ -336,7 +338,6 @@ circleup/
 │   ├── group-service/               # Agent 2
 │   ├── expense-service/             # Agent 3
 │   ├── event-service/               # Agent 3
-│   ├── rule-service/                # Agent 3
 │   ├── media-service/               # Agent 4
 │   ├── location-service/            # Agent 4
 │   ├── notification-service/        # Agent 4
@@ -449,9 +450,9 @@ skeletons. No agent waits idle for another agent.
                           user/group API contracts; add  
                           basic tests                    
 
-  Agent 3                 Create Expense, Event and Rule Service skeletons;
+  Agent 3                 Create Expense and Event service skeletons; draft platform policy documentation and Admin Portal policy UI contract;
                           service skeletons; define      domain model draft;
-                          expense/split/event/rule       calculation examples
+                          expense/split/event       calculation examples
                           models; document calculation   and tests
                           and validation rules           
 
@@ -503,9 +504,9 @@ an expense with splits.
 
   Agent 3                 Implement expense CRUD, Working Expense APIs
                           split calculation,      and calculation tests;
-                          group balances and      basic Event/Rule APIs
+                          group balances and      basic Event APIs and policy documentation/UI contract
                           settlement records;     
-                          create event/rule APIs  
+                          create event APIs  
                           at minimum usable level 
 
   Agent 4                 Implement media         Supporting service
@@ -553,7 +554,7 @@ application and bring supporting features to a demonstrable state.
   Agent 3                 Build expense                      Working expense UI;
                           list/create/detail/split/balance   basic event and rules
                           screens; add event creation and    UI
-                          RSVP UI; add admin rule screens    
+                          RSVP UI; add Admin Portal policy screens    
 
   Agent 4                 Build media album/upload,          Media upload demo; live
                           location-sharing and notification  location demo;
@@ -603,14 +604,14 @@ candidate.
                           privacy and account     
                           errors                  
 
-  Agent 3                 Complete expense        Expense/Event/Rule test
+  Agent 3                 Complete expense        Expense/Event policy test
                           validation and          report; bug fixes in
                           settlement cases; test  owned folders
                           rounding, custom        
                           splits, duplicate       
                           submissions and         
                           unauthorized access;    
-                          finish Event/Rule       
+                          finish Event       
                           workflows               
 
   Agent 4                 Complete                Supporting-service test
@@ -677,18 +678,15 @@ Do not change Auth implementation or the frontend route registry.
 
 ### Agent 3 --- Agent Developer Role 3
 
-**Mission:** Own Expense, Event and Rule domains and their frontend
+**Mission:** Own Expense and Event domains, policy coordination, and their frontend
 features.
 
 **Workspaces:** `services/expense-service/`, `event-service/`,
-`rule-service/`, `frontend/member-web/src/features/expenses/`,
-`events/`, `frontend/admin-portal/src/features/rules/`.
+`frontend/member-web/src/features/expenses/`,
+`events/`, `frontend/admin-portal/src/features/policies/`.
 
-**Sprint outputs:** - Sprint 1: service skeletons, models, expense
-calculation rules. - Sprint 2: expense splitting/balances/settlements
-and basic Event/Rule APIs. - Sprint 3: expense/event/rule screens and
-API integration. - Sprint 4: financial edge cases, validation,
-authorization and bug fixes.
+**Sprint outputs:** - Sprint 1: Expense/Event skeletons, models, calculation rules, and platform policy documentation/UI contract. - Sprint 2: expense splitting/balances/settlements
+and basic Event APIs and policy documentation/UI contract. - Sprint 3: expense/event screens and Admin Portal policy UI integration. - Sprint 4: financial edge cases, Event validation, policy review, authorization and bug fixes.
 
 **Coordination duties:** Consume Group APIs/contracts; do not directly
 query Group's database. Use group membership APIs or agreed events to
@@ -788,7 +786,7 @@ main
        ├── feature/agent2-group
        ├── feature/agent3-expense
        ├── feature/agent3-event
-       ├── feature/agent3-rules
+       ├── feature/agent3-policy-ui
        ├── feature/agent4-media
        ├── feature/agent4-location
        └── feature/agent4-notification
@@ -910,8 +908,7 @@ files, or shared styles in parallel.
 
 ## 11. Database and migration ownership
 
-Use **one PostgreSQL database** named `circleup`, with **11 separate
-schemas**. Each microservice owns and manages only its assigned schema.
+Use **one PostgreSQL database** named `circleup`, with a separate schema for each backend service that actually exists. There is no standalone Rules Service and therefore no `rule_service` schema. Each service owns and manages only its assigned schema.
 
 All services connect to the same PostgreSQL database, but each service
 uses its own schema. A shared PostgreSQL server/container is used for
@@ -924,7 +921,7 @@ local development.
 | Group Service | `group_service` |
 | Expense Service | `expense_service` |
 | Event Service | `event_service` |
-| Rule Service | `rule_service` |
+| Platform policy documentation/UI | No dedicated schema or backend service |
 | Media Service | `media_service` |
 | Location Service | `location_service` |
 | Notification Service | `notification_service` |
@@ -1145,7 +1142,7 @@ Do these steps before parallel coding begins:
     package manager.
 -   [ ] Agree on API response/error conventions.
 -   [ ] Agree on JWT claims and role names.
--   [ ] Confirm the single `circleup` database and the 11 schema owners.
+-   [ ] Confirm the single `circleup` database and the 10 service schema owners.
 -   [ ] Create service health endpoint conventions.
 -   [ ] Publish initial API contracts.
 -   [ ] Create the first sprint backlog and assign tasks.
@@ -1211,7 +1208,7 @@ introduced after the MVP workflows are stable.
 The four sprints move from foundation, to core business logic, to
 frontend integration, and finally to hardening and release. Each sprint
 assigns work to all four agents and has measurable acceptance criteria.
-The goal is not merely to create eleven service folders; it is to
+The goal is not merely to create ten service folders; it is to
 deliver an integrated, testable application with clear ownership and a
 reproducible development process.
 

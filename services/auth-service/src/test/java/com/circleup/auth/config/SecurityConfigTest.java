@@ -1,5 +1,8 @@
 package com.circleup.auth.config;
 
+import com.circleup.auth.model.AuthUser;
+import com.circleup.auth.model.PlatformRole;
+import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.security.CorrelationIdFilter;
 import com.circleup.auth.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +44,9 @@ class SecurityConfigTest {
 
 	@Autowired
 	private JwtProperties jwtProperties;
+
+	@Autowired
+	private AuthUserRepository authUserRepository;
 
 	private MockMvc mockMvc;
 
@@ -119,7 +125,10 @@ class SecurityConfigTest {
 
 	@Test
 	void protectedPathAuthenticatesValidBearerToken() throws Exception {
-		String token = jwtService.generateAccessToken("user-123", List.of("ROLE_USER"));
+		AuthUser user = authUserRepository.saveAndFlush(
+				new AuthUser("sec.check." + System.nanoTime() + "@circleup.test", "$2a$10$hashhashhashhashhashhashhashhashhashhashhashhash", PlatformRole.ROLE_USER)
+		);
+		String token = jwtService.generateAccessToken(user.getId().toString(), List.of("ROLE_USER"), user.getTokenVersion());
 
 		// No controller routes are registered yet, so passing security yields 404 rather than 401/403.
 		mockMvc.perform(get("/api/auth/protected-check")

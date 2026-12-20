@@ -15,7 +15,7 @@ import jakarta.persistence.Table;
  * - This class is internal to the service. Controllers exchange DTOs only.
  */
 @Entity
-@Table(name = "users")
+@Table(name = "users", schema = "user_service")
 public class User {
 
     @Id

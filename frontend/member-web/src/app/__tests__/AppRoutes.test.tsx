@@ -78,4 +78,25 @@ describe('Member Web AppRoutes', () => {
     expect(screen.getByRole('heading', { name: 'Media Albums' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Media' })).toHaveAttribute('href', '/media');
   });
+
+  it('mounts Profile, Groups, and Invitations routes using authenticated user.id without placeholder notices', () => {
+    const session = {
+      accessToken: 'member-jwt',
+      user: { id: 'auth-uuid-42', email: 'member@circleup.test', roles: ['ROLE_USER'] },
+    };
+
+    const routes = ['/profile', '/groups', '/invitations'];
+    for (const path of routes) {
+      const { unmount } = render(
+        <MemoryRouter initialEntries={[path]}>
+          <AuthProvider initialSession={session}>
+            <AppRoutes />
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+
+      expect(screen.queryByText(/Waiting on Agent 1 \/ Agent 2/i)).not.toBeInTheDocument();
+      unmount();
+    }
+  });
 });

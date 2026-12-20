@@ -38,13 +38,24 @@ public class UserService {
 
     @Transactional
     public UserResponseDTO createUser(UserCreateRequestDTO request) {
+        String requestedId = request.userId() != null ? request.userId().trim() : null;
+        if (requestedId != null && !requestedId.isEmpty()) {
+            User existingById = userRepository.findById(requestedId).orElse(null);
+            if (existingById != null) {
+                return toResponse(existingById);
+            }
+        }
+
         userRepository.findByEmail(request.email())
                 .ifPresent(existing -> {
                     throw new EmailAlreadyInUseException(request.email());
                 });
 
         User user = new User();
-        user.setUserId(UUID.randomUUID().toString());
+        user.setUserId(
+                requestedId != null && !requestedId.isEmpty()
+                        ? requestedId
+                        : UUID.randomUUID().toString());
         user.setFullName(request.fullName());
         user.setEmail(request.email());
         user.setBio(request.bio());

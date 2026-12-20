@@ -13,7 +13,7 @@ import jakarta.persistence.Table;
  * it is deliberately NOT a cross-schema foreign key.
  */
 @Entity
-@Table(name = "groups")
+@Table(name = "groups", schema = "group_service")
 public class Group {
 
     @Id

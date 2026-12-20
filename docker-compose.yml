@@ -1,0 +1,241 @@
+name: circleup
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: circleup-redis
+    user: "999:999"
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=64m,uid=999,gid=999
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    image: circleup-auth-service:1.0
+    container_name: circleup-auth
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'auth' schema (no separate DB)
+      AUTH_DB_URL: ${AUTH_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=auth&sslmode=require}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      AUTH_DB_USERNAME: ${AUTH_DB_USERNAME}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      # Redis connectivity on internal Docker network
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # JWT & dedicated email outbox encryption secrets (supplied via env only)
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      JWT_ACCESS_TOKEN_EXPIRATION: ${JWT_ACCESS_TOKEN_EXPIRATION:-15m}
+      AUTH_EMAIL_OUTBOX_ENCRYPTION_KEY: ${AUTH_EMAIL_OUTBOX_ENCRYPTION_KEY}
+      # Trust gateway-overwritten forwarding headers when behind circleup-gateway
+      AUTH_RATE_LIMIT_TRUST_FORWARDED_HEADERS: ${AUTH_RATE_LIMIT_TRUST_FORWARDED_HEADERS:-true}
+      # Refresh tokens & cookies
+      AUTH_REFRESH_TOKEN_ENABLED: ${AUTH_REFRESH_TOKEN_ENABLED:-true}
+      AUTH_REFRESH_COOKIE_NAME: ${AUTH_REFRESH_COOKIE_NAME:-circleup_refresh_token}
+      AUTH_REFRESH_COOKIE_PATH: ${AUTH_REFRESH_COOKIE_PATH:-/api/auth}
+      AUTH_REFRESH_COOKIE_SAMESITE: ${AUTH_REFRESH_COOKIE_SAMESITE:-Lax}
+      AUTH_REFRESH_COOKIE_SECURE: ${AUTH_REFRESH_COOKIE_SECURE:-true}
+      AUTH_REQUIRE_ORIGIN_HEADER: ${AUTH_REQUIRE_ORIGIN_HEADER:-true}
+      AUTH_REFRESH_TOKEN_EXPIRATION: ${AUTH_REFRESH_TOKEN_EXPIRATION:-7d}
+      AUTH_ALLOWED_ORIGINS: ${AUTH_ALLOWED_ORIGINS}
+      AUTH_PROD_ALLOW_LOCALHOST_ORIGINS: ${AUTH_PROD_ALLOW_LOCALHOST_ORIGINS:-false}
+      # Email verification, password reset, outbox worker, and SMTP
+      AUTH_EMAIL_VERIFICATION_ENABLED: ${AUTH_EMAIL_VERIFICATION_ENABLED:-true}
+      AUTH_EMAIL_VERIFICATION_BASE_URL: ${AUTH_EMAIL_VERIFICATION_BASE_URL}
+      AUTH_PASSWORD_RESET_ENABLED: ${AUTH_PASSWORD_RESET_ENABLED:-true}
+      AUTH_PASSWORD_RESET_BASE_URL: ${AUTH_PASSWORD_RESET_BASE_URL}
+      AUTH_EMAIL_OUTBOX_WORKER_ENABLED: ${AUTH_EMAIL_OUTBOX_WORKER_ENABLED:-true}
+      AUTH_EMAIL_OUTBOX_RETENTION_ENABLED: ${AUTH_EMAIL_OUTBOX_RETENTION_ENABLED:-true}
+      AUTH_EMAIL_OUTBOX_SENT_RETENTION: ${AUTH_EMAIL_OUTBOX_SENT_RETENTION:-30d}
+      AUTH_EMAIL_OUTBOX_DEAD_LETTER_RETENTION: ${AUTH_EMAIL_OUTBOX_DEAD_LETTER_RETENTION:-90d}
+      AUTH_MAIL_ENABLED: ${AUTH_MAIL_ENABLED:-false}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
+      MAIL_FROM: ${MAIL_FROM:-}
+      # Opt-in admin bootstrap (keep disabled after initial provisioning)
+      AUTH_BOOTSTRAP_ADMIN_ENABLED: ${AUTH_BOOTSTRAP_ADMIN_ENABLED:-false}
+      AUTH_BOOTSTRAP_ADMIN_EMAIL: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}
+      AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:-}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: circleup-minio
+    command: server /data --console-address ":9001"
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${MINIO_ACCESS_KEY:-}}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${MINIO_SECRET_KEY:-}}
+      MINIO_REGION_NAME: ${MINIO_REGION:-us-east-1}
+    ports:
+      # Localhost-only binding for browser presigned PUT/GET URLs in local dev
+      - "127.0.0.1:${MINIO_API_HOST_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_HOST_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  media-service:
+    build:
+      context: ./services/media-service
+      dockerfile: Dockerfile
+    image: circleup-media-service:1.0
+    container_name: circleup-media
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${MEDIA_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'media_service' schema
+      MEDIA_DB_URL: ${MEDIA_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=media_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      MEDIA_DB_USERNAME: ${MEDIA_DB_USERNAME}
+      MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      # MinIO object storage (internal endpoint for server ops, public for presigned browser URLs)
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-}
+      MINIO_BUCKET: ${MINIO_BUCKET:-circleup-media}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      MINIO_PRESIGNED_URL_EXPIRY: ${MINIO_PRESIGNED_URL_EXPIRY:-15m}
+      MINIO_DOWNLOAD_URL_EXPIRY: ${MINIO_DOWNLOAD_URL_EXPIRY:-15m}
+      # Upload validation & cleanup
+      MEDIA_IMAGE_ALLOWED_TYPES: ${MEDIA_IMAGE_ALLOWED_TYPES:-image/jpeg,image/png,image/webp}
+      MEDIA_IMAGE_MAX_SIZE_BYTES: ${MEDIA_IMAGE_MAX_SIZE_BYTES:-10485760}
+      MEDIA_VIDEO_ALLOWED_TYPES: ${MEDIA_VIDEO_ALLOWED_TYPES:-}
+      MEDIA_VIDEO_MAX_SIZE_BYTES: ${MEDIA_VIDEO_MAX_SIZE_BYTES:-0}
+      MEDIA_CLEANUP_ENABLED: ${MEDIA_CLEANUP_ENABLED:-true}
+      MEDIA_CLEANUP_PENDING_EXPIRATION: ${MEDIA_CLEANUP_PENDING_EXPIRATION:-30m}
+      MEDIA_CLEANUP_FAILED_RETENTION: ${MEDIA_CLEANUP_FAILED_RETENTION:-30m}
+      MEDIA_CLEANUP_INTERVAL: ${MEDIA_CLEANUP_INTERVAL:-15m}
+      MEDIA_CLEANUP_BATCH_SIZE: ${MEDIA_CLEANUP_BATCH_SIZE:-50}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8087/actuator/health | grep -q UP"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  gateway:
+    build:
+      context: ./gateway/nginx
+      dockerfile: Dockerfile
+    image: circleup-gateway:1.0
+    container_name: circleup-gateway
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    ports:
+      - "${GATEWAY_HOST_PORT:-8085}:8080"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    environment:
+      AUTH_UPSTREAM_HOST: ${AUTH_UPSTREAM_HOST:-circleup-auth}
+      USER_UPSTREAM_HOST: ${USER_UPSTREAM_HOST:-circleup-user}
+      GROUP_UPSTREAM_HOST: ${GROUP_UPSTREAM_HOST:-circleup-group}
+      MEDIA_UPSTREAM_HOST: ${MEDIA_UPSTREAM_HOST:-circleup-media}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  minio_data:
+    name: circleup-minio-data
+
+networks:
+  circleup-net:
+    name: circleup-net
+    external: true

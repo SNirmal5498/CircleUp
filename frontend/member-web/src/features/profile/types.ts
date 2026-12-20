@@ -14,6 +14,14 @@ export interface UserProfile {
   profileImage: string | null;
 }
 
+export interface UserProfileCreateRequest {
+  userId: string;
+  fullName: string;
+  email: string;
+  bio?: string;
+  profileImage?: string;
+}
+
 export interface UserProfileUpdateRequest {
   fullName?: string;
   bio?: string;

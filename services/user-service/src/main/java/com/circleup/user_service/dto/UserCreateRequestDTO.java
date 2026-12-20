@@ -12,6 +12,9 @@ import jakarta.validation.constraints.Size;
  */
 public record UserCreateRequestDTO(
 
+        @Size(max = 255, message = "userId must be at most 255 characters")
+        String userId,
+
         @NotBlank(message = "fullName must not be blank")
         @Size(max = 255, message = "fullName must be at most 255 characters")
         String fullName,
@@ -27,4 +30,8 @@ public record UserCreateRequestDTO(
         @Size(max = 255, message = "profileImage must be at most 255 characters")
         String profileImage
 ) {
+    /** Backward-compatible constructor when caller does not specify an external Auth userId. */
+    public UserCreateRequestDTO(String fullName, String email, String bio, String profileImage) {
+        this(null, fullName, email, bio, profileImage);
+    }
 }

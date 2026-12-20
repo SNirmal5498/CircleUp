@@ -172,9 +172,15 @@ describe('Member Web auth flows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
 
     await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /check your email/i })).toBeInTheDocument();
+    });
+    expect(screen.getByText('new@circleup.test')).toBeInTheDocument();
+    expect(tokenStorage.getAccessToken()).toBe('jwt-reg');
+
+    fireEvent.click(screen.getByRole('button', { name: /continue to circleup/i }));
+    await waitFor(() => {
       expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
     });
-    expect(tokenStorage.getAccessToken()).toBe('jwt-reg');
   });
 
   it('redirects ROLE_ADMIN login on Member Web to Admin Portal instead of Member Dashboard', async () => {
