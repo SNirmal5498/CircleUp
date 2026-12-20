@@ -30,6 +30,7 @@ export interface UpcomingNavGroup {
 export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
   { label: 'Dashboard', to: '/dashboard', icon: 'home' },
   { label: 'Member Workspace', to: '/workspace', icon: 'workspace' },
+  { label: 'Media', to: '/media', icon: 'media' },
 ];
 
 export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [
@@ -46,7 +47,6 @@ export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [
     section: 'Shared Life',
     items: [
       { label: 'Expenses', icon: 'expenses' },
-      { label: 'Media', icon: 'media' },
       { label: 'Location', icon: 'location' },
       { label: 'Notifications', icon: 'notifications' },
       { label: 'Calls', icon: 'calls' },

@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LoginPage } from '../features/auth/pages/LoginPage';
 import { RegisterPage } from '../features/auth/pages/RegisterPage';
+import { AlbumDetailPage } from '../features/media/pages/AlbumDetailPage';
+import { MediaAlbumsPage } from '../features/media/pages/MediaAlbumsPage';
 import {
   ADMIN_PORTAL_URL,
   MEMBER_HOME_PATH,
@@ -66,6 +68,8 @@ export function AppRoutes() {
         <Route element={<ProtectedRoute />}>
           <Route path="/dashboard" element={<DashboardPlaceholderPage />} />
           <Route path="/workspace" element={<ProtectedWorkspacePlaceholderPage />} />
+          <Route path="/media" element={<MediaAlbumsPage />} />
+          <Route path="/media/albums/:albumId" element={<AlbumDetailPage />} />
         </Route>
 
         <Route path="*" element={<NotFoundPage />} />

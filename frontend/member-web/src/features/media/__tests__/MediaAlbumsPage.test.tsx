@@ -1,0 +1,155 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiClientError } from '../../../shared/api/apiError';
+import { mediaApi } from '../api/mediaApi';
+import { MediaAlbumsPage } from '../pages/MediaAlbumsPage';
+import type { AlbumResponse } from '../types/media';
+
+const GROUP_ID = '11111111-1111-1111-1111-111111111111';
+
+const sampleAlbum: AlbumResponse = {
+  id: '22222222-2222-2222-2222-222222222222',
+  groupId: GROUP_ID,
+  createdBy: '33333333-3333-3333-3333-333333333333',
+  title: 'College Trip',
+  description: 'Trip photos',
+  visibility: 'GROUP_MEMBERS',
+  createdAt: '2026-12-19T10:00:00Z',
+  updatedAt: '2026-12-19T10:00:00Z',
+};
+
+describe('MediaAlbumsPage', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('validates group UUID and loads albums, empty state, and navigation', async () => {
+    const listSpy = vi
+      .spyOn(mediaApi, 'listGroupAlbums')
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([sampleAlbum]);
+
+    render(
+      <MemoryRouter initialEntries={['/media']}>
+        <Routes>
+          <Route path="/media" element={<MediaAlbumsPage />} />
+          <Route path="/media/albums/:albumId" element={<div>Album Detail Target</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const groupInput = screen.getByLabelText('Group ID (UUID)');
+    fireEvent.change(groupInput, { target: { value: 'not-a-uuid' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load Albums' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid group uuid/i);
+
+    fireEvent.change(groupInput, { target: { value: GROUP_ID } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load Albums' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('No albums yet')).toBeInTheDocument();
+    });
+    expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load Albums' }));
+    await waitFor(() => {
+      expect(screen.getByText('College Trip')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Album' }));
+    expect(screen.getByText('Album Detail Target')).toBeInTheDocument();
+  });
+
+  it('handles 503 error with retry and creates a new album', async () => {
+    vi.spyOn(mediaApi, 'listGroupAlbums')
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 503,
+          code: 'GROUP_MEMBERSHIP_UNAVAILABLE',
+          message: 'Group membership unavailable',
+        }),
+      )
+      .mockResolvedValueOnce([]);
+    const createSpy = vi.spyOn(mediaApi, 'createAlbum').mockResolvedValue(sampleAlbum);
+
+    render(
+      <MemoryRouter initialEntries={[`/media?groupId=${GROUP_ID}`]}>
+        <Routes>
+          <Route path="/media" element={<MediaAlbumsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Group membership unavailable')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(screen.getByText('No albums yet')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'New Album' })[0]);
+    fireEvent.change(screen.getByLabelText('Title (required)'), {
+      target: { value: 'College Trip' },
+    });
+    fireEvent.change(screen.getByLabelText('Description (optional)'), {
+      target: { value: 'Trip photos' },
+    });
+    fireEvent.change(screen.getByLabelText('Visibility'), {
+      target: { value: 'PRIVATE' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Album' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('College Trip')).toBeInTheDocument();
+    });
+    expect(createSpy).toHaveBeenCalledWith({
+      groupId: GROUP_ID,
+      title: 'College Trip',
+      description: 'Trip photos',
+      visibility: 'PRIVATE',
+    });
+  });
+
+  it('deletes an album on confirmation and displays 409 conflict when non-empty', async () => {
+    vi.spyOn(mediaApi, 'listGroupAlbums').mockResolvedValue([sampleAlbum]);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const deleteSpy = vi
+      .spyOn(mediaApi, 'deleteAlbum')
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 409,
+          code: 'CONFLICT',
+          message: 'Album cannot be deleted while it still contains media items.',
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    render(
+      <MemoryRouter initialEntries={[`/media?groupId=${GROUP_ID}`]}>
+        <Routes>
+          <Route path="/media" element={<MediaAlbumsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('College Trip')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(
+        screen.getByText('Album cannot be deleted while it still contains media items.'),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(screen.queryByText('College Trip')).not.toBeInTheDocument();
+    });
+    expect(deleteSpy).toHaveBeenCalledTimes(2);
+  });
+});
