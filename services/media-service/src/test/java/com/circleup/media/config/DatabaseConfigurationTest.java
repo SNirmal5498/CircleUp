@@ -29,7 +29,7 @@ class DatabaseConfigurationTest {
 		env.getPropertySources().addLast(new ResourcePropertySource(new ClassPathResource("application.properties")));
 
 		assertEquals(
-				"jdbc:postgresql://localhost:5432/circleup?currentSchema=media_service&sslmode=require",
+				"jdbc:postgresql://localhost:5432/circleup_wxgv?currentSchema=media_service&sslmode=require",
 				env.getProperty("spring.datasource.url")
 		);
 		assertEquals("media_service", env.getProperty("spring.jpa.properties.hibernate.default_schema"));

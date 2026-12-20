@@ -1,12 +1,12 @@
 # CircleUp Media Service (`media-service`)
 
-Album and media metadata microservice for CircleUp (`server.port=8087`, base path `/api/media`), built with Java 21, Spring Boot `4.2.0`, Spring Security (validation-only HS256 JWT), Spring Data JPA, Flyway, PostgreSQL (`circleup` default shared database, `media_service` schema), and MinIO object storage.
+Album and media metadata microservice for CircleUp (`server.port=8087`, base path `/api/media`), built with Java 21, Spring Boot `4.2.0`, Spring Security (validation-only HS256 JWT), Spring Data JPA, Flyway, PostgreSQL (`circleup_wxgv` default shared database, `media_service` schema), and MinIO object storage.
 
 ---
 
 ## Database & Migrations
 
-- **Database:** Shared PostgreSQL `circleup` (`DB_NAME` default `circleup`, `sslmode=require` via `DB_SSL_MODE`)
+- **Database:** Shared PostgreSQL `circleup_wxgv` (`DB_NAME` default `circleup_wxgv`, `sslmode=require` via `DB_SSL_MODE`)
 - **Connection Pool:** Bounded HikariCP (`media-service-hikari`, `maximum-pool-size=5`, `minimum-idle=1`, `connection-timeout=10000`, `idle-timeout=180000`, `max-lifetime=300000`, `keepalive-time=60000`)
 - **Schema:** `media_service` (`spring.flyway.create-schemas=false`, `spring.jpa.hibernate.ddl-auto=validate`)
 - **Migration:** [`V1__init_media_schema.sql`](src/main/resources/db/migration/V1__init_media_schema.sql)
@@ -23,7 +23,7 @@ Configured in [application.properties](src/main/resources/application.properties
 | :--- | :--- | :--- | :--- |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
-| `DB_NAME` | No | `circleup` | Shared PostgreSQL database name |
+| `DB_NAME` | No | `circleup_wxgv` | Shared PostgreSQL database name |
 | `DB_SSL_MODE` | No | `require` | PostgreSQL SSL mode |
 | `MEDIA_DB_URL` | No | Constructed from `DB_*` | Optional full JDBC URL override (`currentSchema=media_service`) |
 | `MEDIA_DB_USERNAME` | **Yes** | — | PostgreSQL username (`circleup_agent4`) |
