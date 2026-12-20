@@ -18,7 +18,6 @@ import com.circleup.media.entity.Media;
 import com.circleup.media.entity.MediaType;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
-import com.circleup.media.repository.MediaDeleteView;
 import com.circleup.media.repository.MediaDownloadView;
 import com.circleup.media.repository.MediaItemAccessView;
 import com.circleup.media.repository.MediaRepository;
@@ -253,39 +252,156 @@ class MediaServiceTest {
 	@Test
 	void deleteMediaItemDeletesObjectAndMetadataForUploader() {
 		UUID mediaId = UUID.randomUUID();
-		MediaDeleteView view = new MediaDeleteView(mediaId, groupId, userId, null, "groups/" + groupId + "/media/1.jpg");
-		when(mediaRepository.findMediaDeleteViewById(mediaId)).thenReturn(Optional.of(view));
+		Media media = new Media();
+		media.setId(mediaId);
+		media.setGroupId(groupId);
+		media.setUploadedBy(userId);
+		media.setUploadStatus(UploadStatus.READY);
+		media.setStorageKey("groups/" + groupId + "/media/1.jpg");
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(media));
 		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
-		when(mediaRepository.deleteByMediaId(mediaId)).thenReturn(1);
+		when(mediaRepository.saveAndFlush(media)).thenReturn(media);
+		when(mediaRepository.deleteFailedByMediaId(mediaId)).thenReturn(1);
 
 		mediaService.deleteMediaItem(mediaId, userId, false);
 
-		verify(mediaStorageClient).deleteObject(view.storageKey());
-		verify(mediaRepository).deleteByMediaId(mediaId);
+		assertEquals(UploadStatus.FAILED, media.getUploadStatus());
+		verify(mediaStorageClient).deleteObject(media.getStorageKey());
+		verify(mediaRepository).deleteFailedByMediaId(mediaId);
 	}
 
 	@Test
 	void deleteMediaItemPreservesMetadataWhenMinioFails() {
 		UUID mediaId = UUID.randomUUID();
-		MediaDeleteView view = new MediaDeleteView(mediaId, groupId, userId, null, "groups/" + groupId + "/media/1.jpg");
-		when(mediaRepository.findMediaDeleteViewById(mediaId)).thenReturn(Optional.of(view));
+		Media media = new Media();
+		media.setId(mediaId);
+		media.setGroupId(groupId);
+		media.setUploadedBy(userId);
+		media.setUploadStatus(UploadStatus.READY);
+		media.setStorageKey("groups/" + groupId + "/media/1.jpg");
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(media));
 		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.saveAndFlush(media)).thenReturn(media);
 		doThrow(new MediaStorageUnavailableException("MinIO down"))
-				.when(mediaStorageClient).deleteObject(view.storageKey());
+				.when(mediaStorageClient).deleteObject(media.getStorageKey());
 
 		assertThrows(MediaStorageUnavailableException.class, () -> mediaService.deleteMediaItem(mediaId, userId, false));
-		verify(mediaRepository, never()).deleteByMediaId(any());
+		assertEquals(UploadStatus.FAILED, media.getUploadStatus());
+		verify(mediaRepository, never()).deleteFailedByMediaId(any());
 	}
 
 	@Test
 	void deleteMediaItemHandlesConcurrentDeletionGracefully() {
 		UUID mediaId = UUID.randomUUID();
-		MediaDeleteView view = new MediaDeleteView(mediaId, groupId, userId, null, "groups/" + groupId + "/media/1.jpg");
-		when(mediaRepository.findMediaDeleteViewById(mediaId)).thenReturn(Optional.of(view));
+		Media media = new Media();
+		media.setId(mediaId);
+		media.setGroupId(groupId);
+		media.setUploadedBy(userId);
+		media.setUploadStatus(UploadStatus.READY);
+		media.setStorageKey("groups/" + groupId + "/media/1.jpg");
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(media));
 		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
-		when(mediaRepository.deleteByMediaId(mediaId)).thenReturn(0);
+		when(mediaRepository.saveAndFlush(media)).thenReturn(media);
+		when(mediaRepository.deleteFailedByMediaId(mediaId)).thenReturn(0);
 
 		assertThrows(ResourceNotFoundException.class, () -> mediaService.deleteMediaItem(mediaId, userId, false));
+	}
+
+	@Test
+	void cancelUploadFencesPendingToFailedAndDeletesObjectAndMetadata() {
+		UUID mediaId = UUID.randomUUID();
+		Media media = new Media();
+		media.setId(mediaId);
+		media.setGroupId(groupId);
+		media.setUploadedBy(userId);
+		media.setUploadStatus(UploadStatus.PENDING);
+		media.setStorageKey("groups/" + groupId + "/media/pending.jpg");
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(media));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.saveAndFlush(media)).thenReturn(media);
+		when(mediaRepository.deleteFailedByMediaId(mediaId)).thenReturn(1);
+
+		mediaService.cancelUpload(mediaId, userId, false);
+
+		assertEquals(UploadStatus.FAILED, media.getUploadStatus());
+		verify(mediaStorageClient).deleteObject(media.getStorageKey());
+		verify(mediaRepository).deleteFailedByMediaId(mediaId);
+	}
+
+	@Test
+	void cancelUploadRejectsReadyUploadWithConflict() {
+		UUID mediaId = UUID.randomUUID();
+		Media media = new Media();
+		media.setId(mediaId);
+		media.setGroupId(groupId);
+		media.setUploadedBy(userId);
+		media.setUploadStatus(UploadStatus.READY);
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(media));
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+
+		assertThrows(ResourceConflictException.class, () -> mediaService.cancelUpload(mediaId, userId, false));
+		verify(mediaStorageClient, never()).deleteObject(any());
+	}
+
+	@Test
+	void cancelUploadRejectsNonUploaderNonAdminAndPreservesFailedOnMinioOutage() {
+		UUID mediaId = UUID.randomUUID();
+		UUID otherUser = UUID.randomUUID();
+		Media media = new Media();
+		media.setId(mediaId);
+		media.setGroupId(groupId);
+		media.setUploadedBy(userId);
+		media.setUploadStatus(UploadStatus.PENDING);
+		media.setStorageKey("groups/" + groupId + "/media/pending.jpg");
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(media));
+		when(groupMembershipClient.isGroupMember(groupId, otherUser)).thenReturn(true);
+		assertThrows(GroupAccessDeniedException.class, () -> mediaService.cancelUpload(mediaId, otherUser, false));
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.saveAndFlush(media)).thenReturn(media);
+		doThrow(new MediaStorageUnavailableException("MinIO down"))
+				.when(mediaStorageClient).deleteObject(media.getStorageKey());
+
+		assertThrows(MediaStorageUnavailableException.class, () -> mediaService.cancelUpload(mediaId, userId, false));
+		assertEquals(UploadStatus.FAILED, media.getUploadStatus());
+		verify(mediaRepository, never()).deleteFailedByMediaId(any());
+	}
+
+	@Test
+	void cancelUploadAllowsVerifiedMemberAdminAndRejectsNonMemberAdmin() {
+		UUID mediaId = UUID.randomUUID();
+		UUID adminId = UUID.randomUUID();
+		Media media = new Media();
+		media.setId(mediaId);
+		media.setGroupId(groupId);
+		media.setUploadedBy(userId);
+		media.setUploadStatus(UploadStatus.PENDING);
+		media.setStorageKey("groups/" + groupId + "/media/admin-cancel.jpg");
+
+		when(mediaRepository.findByIdForUpdate(mediaId)).thenReturn(Optional.of(media));
+
+		// Non-member ROLE_ADMIN must be rejected with 403
+		when(groupMembershipClient.isGroupMember(groupId, adminId)).thenReturn(false);
+		assertThrows(GroupAccessDeniedException.class, () -> mediaService.cancelUpload(mediaId, adminId, true));
+		verify(groupMembershipClient).isGroupMember(groupId, adminId);
+		verify(mediaStorageClient, never()).deleteObject(any());
+
+		// Verified group-member ROLE_ADMIN can cancel another member's PENDING upload
+		when(groupMembershipClient.isGroupMember(groupId, adminId)).thenReturn(true);
+		when(mediaRepository.saveAndFlush(media)).thenReturn(media);
+		when(mediaRepository.deleteFailedByMediaId(mediaId)).thenReturn(1);
+
+		mediaService.cancelUpload(mediaId, adminId, true);
+
+		assertEquals(UploadStatus.FAILED, media.getUploadStatus());
+		verify(mediaStorageClient).deleteObject(media.getStorageKey());
+		verify(mediaRepository).deleteFailedByMediaId(mediaId);
 	}
 
 	@Test

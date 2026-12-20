@@ -1212,6 +1212,38 @@ class MediaControllerTest {
 		return mediaRepository.saveAndFlush(media);
 	}
 
+	@Test
+	void cancelUploadReturns204ForUploaderAnd409ForReadyMedia() throws Exception {
+		UUID groupId = UUID.randomUUID();
+		UUID uploaderId = UUID.randomUUID();
+		UUID otherMemberId = UUID.randomUUID();
+		when(groupMembershipClient.isGroupMember(groupId, uploaderId)).thenReturn(true);
+		when(groupMembershipClient.isGroupMember(groupId, otherMemberId)).thenReturn(true);
+
+		Media pending = saveMedia(null, groupId, uploaderId, "pending.jpg", Instant.now());
+		pending.setUploadStatus(UploadStatus.PENDING);
+		mediaRepository.saveAndFlush(pending);
+
+		Media ready = saveMedia(null, groupId, uploaderId, "ready.jpg", Instant.now());
+
+		// Non-uploader cannot cancel
+		mockMvc.perform(post("/api/media/{mediaId}/cancel", pending.getId())
+						.header("Authorization", "Bearer " + generateAccessToken(otherMemberId, List.of("ROLE_USER"))))
+				.andExpect(status().isForbidden());
+
+		// READY upload cannot be cancelled
+		mockMvc.perform(post("/api/media/{mediaId}/cancel", ready.getId())
+						.header("Authorization", "Bearer " + generateAccessToken(uploaderId, List.of("ROLE_USER"))))
+				.andExpect(status().isConflict());
+
+		// Uploader cancels PENDING upload
+		mockMvc.perform(post("/api/media/{mediaId}/cancel", pending.getId())
+						.header("Authorization", "Bearer " + generateAccessToken(uploaderId, List.of("ROLE_USER"))))
+				.andExpect(status().isNoContent());
+
+		verify(mediaStorageClient).deleteObject(pending.getStorageKey());
+	}
+
 	private String generateAccessToken(UUID subject, List<String> roles) {
 		Instant now = Instant.now();
 		SecretKey key = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));

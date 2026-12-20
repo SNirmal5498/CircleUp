@@ -113,6 +113,17 @@ public class MediaController {
 		return ResponseEntity.ok(mediaService.getMediaItemById(mediaId, authenticatedUserId, isAdmin));
 	}
 
+	@PostMapping("/{mediaId}/cancel")
+	public ResponseEntity<Void> cancelUpload(
+			@PathVariable UUID mediaId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		mediaService.cancelUpload(mediaId, authenticatedUserId, isAdmin);
+		return ResponseEntity.noContent().build();
+	}
+
 	@DeleteMapping("/{mediaId}")
 	public ResponseEntity<Void> deleteMediaItem(
 			@PathVariable UUID mediaId,

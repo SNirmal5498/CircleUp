@@ -49,4 +49,33 @@ describe('Member Web AppRoutes', () => {
 
     expect(screen.getByRole('heading', { name: 'Page Not Found' })).toBeInTheDocument();
   });
+
+  it('protects /media and /media/albums/:albumId for unauthenticated visitors and allows ROLE_USER', () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/media']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Sign in to CircleUp' })).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/media']}>
+        <AuthProvider
+          initialSession={{
+            accessToken: 'member-jwt',
+            user: { id: 'u-1', email: 'member@circleup.test', roles: ['ROLE_USER'] },
+          }}
+        >
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Media Albums' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Media' })).toHaveAttribute('href', '/media');
+  });
 });

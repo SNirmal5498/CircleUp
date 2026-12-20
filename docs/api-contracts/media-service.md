@@ -55,6 +55,7 @@
 | `GET` | `/api/media/{mediaId}` | `200 OK` | Get media metadata |
 | `GET` | `/api/media/items/{mediaId}` | `200 OK` | Get media metadata (compatibility alias) |
 | `GET` | `/api/media/{mediaId}/download-url` | `200 OK` | Generate presigned GET URL (`15m` default TTL) |
+| `POST` | `/api/media/{mediaId}/cancel` | `204 No Content` | Cancel a `PENDING` upload (uploader or member `ROLE_ADMIN`) |
 | `DELETE` | `/api/media/{mediaId}` | `204 No Content` | Delete MinIO object and DB metadata |
 
 ---
@@ -156,3 +157,6 @@ Both paginated endpoints accept `page` (default `0`, `>= 0`) and `size` (default
    - Acquires a pessimistic lock on the `Media` row, verifies caller is the original `uploadedBy` and an active group member, requires `uploadStatus == PENDING` (`409` otherwise), checks object existence in MinIO (`409` if missing), and verifies actual `sizeBytes` and `Content-Type` match the initiated metadata (`400` on mismatch) before transitioning `PENDING` → `READY`.
 4. **Presigned Download (`GET /api/media/{mediaId}/download-url`):**
    - Verifies group membership, `PRIVATE` album visibility (`album.createdBy`, `media.uploadedBy`, or verified `ROLE_ADMIN`), and `uploadStatus == READY` (`409` for `PENDING`/`FAILED`), then returns a temporary presigned GET URL (`MINIO_DOWNLOAD_URL_EXPIRY`, default `15m`).
+5. **Upload Cancellation & Scheduled Cleanup (`POST /api/media/{mediaId}/cancel`):**
+   - Explicit cancellation fences a `PENDING` upload to `FAILED` inside a short transaction (preventing concurrent `completeUpload` promotion), deletes any MinIO object outside the transaction, and removes the `FAILED` DB record (`204 No Content`; `409` if already `READY` or `FAILED`). If MinIO is unavailable, `503` is returned and the `FAILED` record is retained for scheduled cleanup.
+   - Scheduled cleanup (`MEDIA_CLEANUP_ENABLED=true`, `30m` `PENDING` expiration, `30m` `FAILED` retention, `15m` interval, batch size `50`) fences abandoned `PENDING` uploads to `FAILED` and deletes expired `FAILED` objects and rows without ever touching `READY` media.

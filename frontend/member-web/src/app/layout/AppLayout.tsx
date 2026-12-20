@@ -49,12 +49,17 @@ function renderNavIcon(icon: NavIconKey) {
 }
 
 function getPageTitle(pathname: string): string {
+  if (pathname.startsWith('/media/albums/')) {
+    return 'Album Details';
+  }
   switch (pathname) {
     case '/':
     case '/dashboard':
       return 'Dashboard';
     case '/workspace':
       return 'Member Workspace';
+    case '/media':
+      return 'Media Albums';
     case '/unauthorized':
       return 'Access Required';
     default:
