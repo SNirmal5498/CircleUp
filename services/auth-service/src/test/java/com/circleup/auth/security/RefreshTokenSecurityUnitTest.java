@@ -84,6 +84,7 @@ class RefreshTokenSecurityUnitTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
 	void rotateRejectsExpiredScriptResult() {
 		StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
 		when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
@@ -98,6 +99,7 @@ class RefreshTokenSecurityUnitTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
 	void redisOutageFailsClosedOnRotateRevokeAndDefaultIssue() {
 		StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
 		when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object[].class)))
