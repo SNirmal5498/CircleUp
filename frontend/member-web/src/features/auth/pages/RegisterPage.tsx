@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
+import { normalizeApiError } from '../../../shared/api/apiError';
 import {
   BrandMarkIcon,
   CalendarIcon,
@@ -40,6 +41,98 @@ export function RegisterPage() {
   const [fieldErrors, setFieldErrors] = useState<RegisterFormErrors>({});
   const [apiError, setApiError] = useState<PresentedAuthError | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
+  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [resendMessage, setResendMessage] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) {
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setResendCooldown((prev) => Math.max(0, prev - 1)),
+      1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  if (registeredEmail) {
+    async function handleResend() {
+      if (!registeredEmail || resendCooldown > 0) {
+        return;
+      }
+      setResendState('sending');
+      setResendMessage('');
+      try {
+        const res = await authApi.resendVerification(registeredEmail);
+        setResendState('sent');
+        setResendMessage(
+          res.message ||
+            'If an unverified account exists for this email, a verification link has been sent.',
+        );
+        setResendCooldown(30);
+      } catch (err) {
+        const normalized = normalizeApiError(err);
+        setResendState('error');
+        setResendMessage(
+          normalized.message || 'Unable to resend verification email right now.',
+        );
+      }
+    }
+
+    return (
+      <main className="cu-auth-page">
+        <div className="cu-auth-split">
+          <section className="cu-auth-form-pane" aria-labelledby="verify-notice-heading">
+            <div className="cu-auth-header">
+              <h1 id="verify-notice-heading" className="cu-auth-title">
+                Check your email
+              </h1>
+              <p className="cu-auth-subtitle">
+                We created your account and sent a verification link to{' '}
+                <strong>{registeredEmail}</strong>.
+              </p>
+            </div>
+
+            {resendState === 'sent' && (
+              <div className="cu-notice cu-notice--success" role="status">
+                <p className="cu-notice-body">{resendMessage}</p>
+              </div>
+            )}
+
+            {resendState === 'error' && (
+              <div className="cu-notice cu-notice--danger" role="alert">
+                <p className="cu-notice-body">{resendMessage}</p>
+              </div>
+            )}
+
+            <div className="cu-form" style={{ marginTop: '1rem' }}>
+              <button
+                type="button"
+                className="cu-btn cu-btn--primary cu-btn--lg cu-btn--block"
+                onClick={() => navigate(redirectTarget, { replace: true })}
+              >
+                Continue to CircleUp
+              </button>
+              <button
+                type="button"
+                className="cu-btn cu-btn--lg cu-btn--block"
+                disabled={resendState === 'sending' || resendCooldown > 0}
+                onClick={handleResend}
+              >
+                {resendState === 'sending'
+                  ? 'Sending...'
+                  : resendCooldown > 0
+                    ? `Resend available in ${resendCooldown}s`
+                    : 'Resend verification email'}
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
 
   if (isAuthenticated) {
     if (isAdminRole(user?.roles)) {
@@ -73,15 +166,17 @@ export function RegisterPage() {
 
     setIsSubmitting(true);
     try {
+      const trimmedEmail = email.trim();
       const response = await authApi.register({
-        email: email.trim(),
+        email: trimmedEmail,
         password,
       });
       setSession({
         accessToken: response.accessToken,
         user: response.user,
       });
-      navigate(redirectTarget, { replace: true });
+      setRegisteredEmail(response.user.email || trimmedEmail);
+      setResendCooldown(30);
     } catch (error) {
       const presented = presentAuthError(error, 'register');
       setApiError(presented);

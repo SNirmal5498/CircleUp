@@ -1,17 +1,15 @@
 package com.circleup.auth.service;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 
 /**
- * Production SMTP implementation for email verification delivery.
+ * SMTP implementation for email verification delivery when {@code circleup.mail.enabled=true}.
  * Never logs raw verification tokens or recipient addresses.
  */
 @Component
-@Profile("prod")
 @ConditionalOnProperty(prefix = "circleup.mail", name = "enabled", havingValue = "true")
 public class SmtpEmailVerificationSender implements EmailVerificationSender {
 

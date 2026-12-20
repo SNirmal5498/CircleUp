@@ -218,9 +218,14 @@ export function LoginPage() {
             </div>
 
             <div className="cu-field">
-              <label className="cu-label" htmlFor="login-password">
-                Password
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label className="cu-label" htmlFor="login-password">
+                  Password
+                </label>
+                <Link to="/forgot-password" className="cu-field-hint">
+                  Forgot password?
+                </Link>
+              </div>
               <PasswordInput
                 id="login-password"
                 name="password"

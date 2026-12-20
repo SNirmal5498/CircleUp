@@ -1,17 +1,15 @@
 package com.circleup.auth.service;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 
 /**
- * Production SMTP implementation for password reset delivery.
+ * SMTP implementation for password reset delivery when {@code circleup.mail.enabled=true}.
  * Never logs raw reset tokens or recipient addresses.
  */
 @Component
-@Profile("prod")
 @ConditionalOnProperty(prefix = "circleup.mail", name = "enabled", havingValue = "true")
 public class SmtpPasswordResetEmailSender implements PasswordResetEmailSender {
 

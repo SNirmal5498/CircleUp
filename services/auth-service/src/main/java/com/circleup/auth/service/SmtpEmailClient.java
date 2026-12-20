@@ -4,8 +4,8 @@ import com.circleup.auth.config.MailProperties;
 import com.circleup.auth.exception.EmailDeliveryException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Profile;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -15,11 +15,10 @@ import org.springframework.stereotype.Component;
 import java.util.Properties;
 
 /**
- * Sends plain-text authentication emails over SMTP in production without logging credentials,
- * recipient addresses, or sensitive token URLs.
+ * Sends plain-text authentication emails over SMTP when {@code circleup.mail.enabled=true}
+ * without logging credentials, recipient addresses, or sensitive token URLs.
  */
 @Component
-@Profile("prod")
 @ConditionalOnProperty(prefix = "circleup.mail", name = "enabled", havingValue = "true")
 public class SmtpEmailClient {
 
@@ -28,6 +27,7 @@ public class SmtpEmailClient {
 	private final MailProperties properties;
 	private final JavaMailSender mailSender;
 
+	@Autowired
 	public SmtpEmailClient(MailProperties properties) {
 		this(properties, createMailSender(properties));
 	}
