@@ -1,49 +1,65 @@
 package com.circleup.group_service.config;
 
+import com.circleup.group_service.security.CorrelationIdFilter;
+import com.circleup.group_service.security.JwtAuthenticationFilter;
+import com.circleup.group_service.security.SecurityAccessDeniedHandler;
+import com.circleup.group_service.security.SecurityAuthenticationEntryPoint;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 
 /**
- * Spring Security configuration for Group Service.
- *
- * ===========================================================================
- * INTEGRATION POINT (BLOCKED — REQUIRES AGENT 1 / AUTH SERVICE CONTRACT)
- * ===========================================================================
- * Architecture requires bearer-JWT authentication. The signing key, issuer,
- * audience and claim names are still PROPOSED (ADR 0001 section 7.1) and no
- * api-contracts document exists yet, so genuine verification cannot be
- * implemented without inventing security theater. Until the contract lands:
- *   - security stays enabled and stateless (bearer-token model),
- *   - CSRF is disabled, correct for a cookie-less JSON API,
- *   - /actuator/health stays public for readiness probes,
- *   - /api/groups/** and /api/invitations/** are reachable so the domain can
- *     be exercised end-to-end; "caller" identities in payloads are therefore
- *     UNVERIFIED and owner checks are structural, not cryptographic.
- *
- * When the JWT contract is published, this configuration must gain token
- * verification, must drop both permit rules, and owner-only operations must
- * compare the token subject instead of payload fields.
- * ===========================================================================
+ * Stateless Spring Security configuration for Group Service.
+ * Permits Actuator health checks and requires valid, non-revoked Bearer JWTs for all API endpoints.
  */
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
+@EnableConfigurationProperties(JwtProperties.class)
 public class SecurityConfig {
 
-    @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http
-                .csrf(AbstractHttpConfigurer::disable)
-                .sessionManagement(session -> session
-                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health").permitAll()
-                        .requestMatchers("/api/groups/**", "/api/invitations/**").permitAll()
-                        .anyRequest().authenticated());
-        return http.build();
-    }
+	private final CorrelationIdFilter correlationIdFilter;
+	private final JwtAuthenticationFilter jwtAuthenticationFilter;
+	private final SecurityAuthenticationEntryPoint authenticationEntryPoint;
+	private final SecurityAccessDeniedHandler accessDeniedHandler;
+
+	public SecurityConfig(
+			CorrelationIdFilter correlationIdFilter,
+			JwtAuthenticationFilter jwtAuthenticationFilter,
+			SecurityAuthenticationEntryPoint authenticationEntryPoint,
+			SecurityAccessDeniedHandler accessDeniedHandler
+	) {
+		this.correlationIdFilter = correlationIdFilter;
+		this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+		this.authenticationEntryPoint = authenticationEntryPoint;
+		this.accessDeniedHandler = accessDeniedHandler;
+	}
+
+	@Bean
+	public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+		return http
+				.csrf(AbstractHttpConfigurer::disable)
+				.httpBasic(AbstractHttpConfigurer::disable)
+				.formLogin(AbstractHttpConfigurer::disable)
+				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+				.exceptionHandling(ex -> ex
+						.authenticationEntryPoint(authenticationEntryPoint)
+						.accessDeniedHandler(accessDeniedHandler)
+				)
+				.authorizeHttpRequests(auth -> auth
+						.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+						.anyRequest().authenticated()
+				)
+				.addFilterBefore(correlationIdFilter, SecurityContextHolderFilter.class)
+				.addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+				.build();
+	}
 }

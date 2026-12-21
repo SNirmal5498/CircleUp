@@ -52,6 +52,9 @@ function getPageTitle(pathname: string): string {
   if (pathname.startsWith('/media/albums/')) {
     return 'Album Details';
   }
+  if (pathname === '/expenses' || /^\/groups\/[^/]+\/expenses\/?$/.test(pathname)) {
+    return 'Expenses';
+  }
   switch (pathname) {
     case '/':
     case '/dashboard':

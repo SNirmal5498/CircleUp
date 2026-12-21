@@ -10,12 +10,13 @@ import com.circleup.group_service.entity.GroupMembership;
 /** Data access for the group_memberships table. */
 public interface GroupMembershipRepository extends JpaRepository<GroupMembership, String> {
 
-    /** All members of one group, used to render group details. */
     List<GroupMembership> findByGroupId(String groupId);
 
-    /** Lookups used for ownership checks. */
     Optional<GroupMembership> findByGroupIdAndUserId(String groupId, String userId);
 
-    /** All memberships of one user, used to list that user's groups. */
     List<GroupMembership> findByUserId(String userId);
+
+    long countByGroupIdAndRole(String groupId, String role);
+
+    boolean existsByGroupIdAndUserId(String groupId, String userId);
 }

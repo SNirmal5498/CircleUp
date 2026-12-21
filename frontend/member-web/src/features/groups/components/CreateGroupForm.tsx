@@ -34,6 +34,9 @@ export function CreateGroupForm({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (creating) {
+      return;
+    }
 
     const nextErrors: CreateGroupFormErrors = {};
     if (name.trim().length === 0) {
@@ -58,19 +61,31 @@ export function CreateGroupForm({
   }
 
   return (
-    <section className="cu-card" aria-label="Create a new group">
-      <h2>Create a group</h2>
+    <section className="cu-card cu-group-form-card" aria-label="Create a new group">
+      <div className="cu-group-form-head">
+        <h2 className="cu-panel-title">Create a group</h2>
+        <p className="cu-muted cu-group-form-sub">
+          Give your circle a clear name and an optional description.
+        </p>
+      </div>
       <form className="cu-form" onSubmit={handleSubmit} noValidate>
         <div className="cu-field">
-          <label className="cu-label" htmlFor="group-name">
-            Group name
-          </label>
+          <div className="cu-field-label-row">
+            <label className="cu-label" htmlFor="group-name">
+              Group name
+            </label>
+            <span className="cu-group-meta-text" aria-hidden="true">
+              {name.length} / {NAME_MAX_LENGTH}
+            </span>
+          </div>
           <input
             id="group-name"
             name="name"
             className={errors.name ? 'cu-input cu-input--error' : 'cu-input'}
+            placeholder="e.g. Weekend Hikers, Flat 4B"
             value={name}
             disabled={creating}
+            autoFocus
             aria-invalid={Boolean(errors.name) || undefined}
             aria-describedby={errors.name ? 'group-name-error' : undefined}
             onChange={(event) => setName(event.target.value)}
@@ -83,13 +98,24 @@ export function CreateGroupForm({
         </div>
 
         <div className="cu-field">
-          <label className="cu-label" htmlFor="group-description">
-            Description
-          </label>
+          <div className="cu-field-label-row">
+            <label className="cu-label" htmlFor="group-description">
+              Description
+            </label>
+            <span className="cu-group-meta-text" aria-hidden="true">
+              {description.length} / {DESCRIPTION_MAX_LENGTH}
+            </span>
+          </div>
           <textarea
             id="group-description"
             name="description"
-            className={errors.description ? 'cu-input cu-input--error' : 'cu-input'}
+            rows={3}
+            className={
+              errors.description
+                ? 'cu-input cu-textarea cu-input--error'
+                : 'cu-input cu-textarea'
+            }
+            placeholder="What is this group for? (optional)"
             value={description}
             disabled={creating}
             aria-invalid={Boolean(errors.description) || undefined}
@@ -103,7 +129,7 @@ export function CreateGroupForm({
           ) : null}
         </div>
 
-        <div className="cu-field">
+        <div className="cu-group-form-actions">
           <button
             type="submit"
             className="cu-btn cu-btn--primary"
@@ -111,7 +137,12 @@ export function CreateGroupForm({
           >
             {creating ? 'Creating...' : 'Create group'}
           </button>
-          <button type="button" className="cu-btn cu-btn--ghost" onClick={onCancel} disabled={creating}>
+          <button
+            type="button"
+            className="cu-btn cu-btn--ghost"
+            onClick={onCancel}
+            disabled={creating}
+          >
             Cancel
           </button>
         </div>
