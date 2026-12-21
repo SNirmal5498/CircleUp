@@ -2,7 +2,12 @@ package com.circleup.expense.api;
 
 import com.circleup.expense.api.dto.ApiErrorDetail;
 import com.circleup.expense.api.dto.ApiErrorResponse;
+import com.circleup.expense.client.GroupMembershipUnavailableException;
+import com.circleup.expense.security.CorrelationIdFilter;
+import com.circleup.expense.service.ExpenseAccessDeniedException;
 import com.circleup.expense.service.ExpenseNotFoundException;
+import com.circleup.expense.service.SettlementConflictException;
+import com.circleup.expense.service.SettlementNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -10,6 +15,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -38,6 +45,66 @@ public class GlobalExceptionHandler {
 			ExpenseNotFoundException ex,
 			HttpServletRequest request) {
 		return buildError(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", ex.getMessage(), request, List.of());
+	}
+
+	@ExceptionHandler(SettlementNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleSettlementNotFound(
+			SettlementNotFoundException ex,
+			HttpServletRequest request) {
+		return buildError(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", ex.getMessage(), request, List.of());
+	}
+
+	@ExceptionHandler(SettlementConflictException.class)
+	public ResponseEntity<ApiErrorResponse> handleSettlementConflict(
+			SettlementConflictException ex,
+			HttpServletRequest request) {
+		return buildError(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage(), request, List.of());
+	}
+
+	@ExceptionHandler(ExpenseAccessDeniedException.class)
+	public ResponseEntity<ApiErrorResponse> handleAccessDenied(
+			ExpenseAccessDeniedException ex,
+			HttpServletRequest request) {
+		return buildError(HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage(), request, List.of());
+	}
+
+	@ExceptionHandler(GroupMembershipUnavailableException.class)
+	public ResponseEntity<ApiErrorResponse> handleGroupMembershipUnavailable(
+			GroupMembershipUnavailableException ex,
+			HttpServletRequest request) {
+		return buildError(
+				HttpStatus.SERVICE_UNAVAILABLE,
+				"GROUP_MEMBERSHIP_UNAVAILABLE",
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(AuthenticationException.class)
+	public ResponseEntity<ApiErrorResponse> handleAuthenticationException(
+			AuthenticationException ex,
+			HttpServletRequest request) {
+		return buildError(
+				HttpStatus.UNAUTHORIZED,
+				"UNAUTHORIZED",
+				"Authentication is required.",
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(AccessDeniedException.class)
+	public ResponseEntity<ApiErrorResponse> handleSpringAccessDenied(
+			AccessDeniedException ex,
+			HttpServletRequest request) {
+		return buildError(
+				HttpStatus.FORBIDDEN,
+				"FORBIDDEN",
+				"You do not have permission to access this resource.",
+				request,
+				List.of()
+		);
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
@@ -205,8 +272,7 @@ public class GlobalExceptionHandler {
 			String message,
 			HttpServletRequest request,
 			List<ApiErrorDetail> details) {
-		String header = request.getHeader(CORRELATION_HEADER);
-		String correlationId = (header != null && !header.isBlank()) ? header.trim() : null;
+		String correlationId = CorrelationIdFilter.resolveFromRequest(request);
 
 		ApiErrorResponse body = new ApiErrorResponse(
 				Instant.now(),
