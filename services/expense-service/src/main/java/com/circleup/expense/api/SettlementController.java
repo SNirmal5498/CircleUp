@@ -3,15 +3,16 @@ package com.circleup.expense.api;
 import com.circleup.expense.api.dto.CreateSettlementRequest;
 import com.circleup.expense.api.dto.SettlementResponse;
 import com.circleup.expense.domain.Settlement;
+import com.circleup.expense.security.AuthenticatedUserSupport;
 import com.circleup.expense.service.ExpenseAccessPolicy;
 import com.circleup.expense.service.SettlementService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -38,8 +39,8 @@ public class SettlementController {
 	@PostMapping("/settlements")
 	public ResponseEntity<SettlementResponse> recordSettlement(
 			@Valid @RequestBody CreateSettlementRequest request,
-			@RequestHeader(value = "X-User-Id", required = false) String actorHeader) {
-		UUID actorId = accessPolicy.resolveOptionalActorUserId(actorHeader);
+			Authentication authentication) {
+		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		Settlement saved = settlementService.recordSettlement(request.toCommand(actorId));
 		URI location = ServletUriComponentsBuilder.fromCurrentRequest()
 				.path("/{id}")
@@ -49,16 +50,20 @@ public class SettlementController {
 	}
 
 	@GetMapping("/settlements/{settlementId}")
-	public ResponseEntity<SettlementResponse> getSettlement(@PathVariable UUID settlementId) {
+	public ResponseEntity<SettlementResponse> getSettlement(
+			@PathVariable UUID settlementId,
+			Authentication authentication) {
+		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		Settlement settlement = settlementService.getSettlement(settlementId);
+		accessPolicy.assertCanAccessGroup(actorId, settlement.getGroupId());
 		return ResponseEntity.ok(SettlementResponse.from(settlement));
 	}
 
 	@GetMapping("/group/{groupId}/settlements")
 	public ResponseEntity<List<SettlementResponse>> getGroupSettlements(
 			@PathVariable UUID groupId,
-			@RequestHeader(value = "X-User-Id", required = false) String actorHeader) {
-		UUID actorId = accessPolicy.resolveOptionalActorUserId(actorHeader);
+			Authentication authentication) {
+		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		accessPolicy.assertCanAccessGroup(actorId, groupId);
 		List<SettlementResponse> history = settlementService.getSettlementsForGroup(groupId).stream()
 				.map(SettlementResponse::from)
@@ -70,8 +75,8 @@ public class SettlementController {
 	public ResponseEntity<List<SettlementResponse>> getParticipantSettlements(
 			@PathVariable UUID groupId,
 			@PathVariable UUID userId,
-			@RequestHeader(value = "X-User-Id", required = false) String actorHeader) {
-		UUID actorId = accessPolicy.resolveOptionalActorUserId(actorHeader);
+			Authentication authentication) {
+		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		accessPolicy.assertCanAccessGroup(actorId, groupId);
 		List<SettlementResponse> history = settlementService
 				.getSettlementsForGroupParticipant(groupId, userId)
