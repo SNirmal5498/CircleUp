@@ -41,12 +41,11 @@ public record ExpenseRequest(
 		LocalDate expenseDate,
 
 		@NotEmpty(message = "At least one participant is required")
-		@Valid
-		List<ParticipantSplitRequest> participants) {
+		List<@NotNull(message = "Participant split entry must not be null") @Valid ParticipantSplitRequest> participants) {
 
 	public SaveExpenseCommand toCommand() {
 		List<SaveExpenseCommand.ParticipantInput> participantInputs = participants.stream()
-				.map(p -> new SaveExpenseCommand.ParticipantInput(p.userId(), p.amount(), p.percentage()))
+				.map(p -> p == null ? null : new SaveExpenseCommand.ParticipantInput(p.userId(), p.amount(), p.percentage()))
 				.toList();
 		return new SaveExpenseCommand(
 				groupId,

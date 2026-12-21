@@ -2,7 +2,10 @@ package com.circleup.expense.api;
 
 import com.circleup.expense.api.dto.ApiErrorDetail;
 import com.circleup.expense.api.dto.ApiErrorResponse;
+import com.circleup.expense.service.ExpenseAccessDeniedException;
 import com.circleup.expense.service.ExpenseNotFoundException;
+import com.circleup.expense.service.SettlementConflictException;
+import com.circleup.expense.service.SettlementNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -38,6 +41,27 @@ public class GlobalExceptionHandler {
 			ExpenseNotFoundException ex,
 			HttpServletRequest request) {
 		return buildError(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", ex.getMessage(), request, List.of());
+	}
+
+	@ExceptionHandler(SettlementNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleSettlementNotFound(
+			SettlementNotFoundException ex,
+			HttpServletRequest request) {
+		return buildError(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", ex.getMessage(), request, List.of());
+	}
+
+	@ExceptionHandler(SettlementConflictException.class)
+	public ResponseEntity<ApiErrorResponse> handleSettlementConflict(
+			SettlementConflictException ex,
+			HttpServletRequest request) {
+		return buildError(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage(), request, List.of());
+	}
+
+	@ExceptionHandler(ExpenseAccessDeniedException.class)
+	public ResponseEntity<ApiErrorResponse> handleAccessDenied(
+			ExpenseAccessDeniedException ex,
+			HttpServletRequest request) {
+		return buildError(HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage(), request, List.of());
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
