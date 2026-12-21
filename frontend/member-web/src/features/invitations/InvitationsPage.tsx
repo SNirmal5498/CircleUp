@@ -9,14 +9,13 @@ import type { Invitation } from './types';
 
 interface InvitationsPageProps {
   /**
-   * Invitation ids to display. Group Service currently exposes per-id fetch,
-   * accept and reject only; there is no invitations-by-user listing endpoint,
-   * so automatic discovery is a documented backend follow-up.
+   * Invitation ids to display. When empty, the page automatically lists
+   * received invitations via GET /api/invitations?inviteeUserId={actingUserId}.
    */
   invitationIds: string[];
   /**
-   * Identity answering the invitation. Kept as a prop because Group Service
-   * trusts caller-supplied ids until the Auth JWT contract is enforced there.
+   * Identity answering the invitation. Kept as a prop because the current
+   * API contract passes actingUserId on accept/reject.
    */
   actingUserId: string;
 }
@@ -31,8 +30,8 @@ interface InvitationEntry {
 }
 
 /**
- * Invitations feature page: loads each provided invitation id, renders cards
- * with accept/reject actions, and keeps one-in-flight protection per action.
+ * Invitations feature page: loads received invitations, renders polished cards
+ * with accept/decline actions, and keeps one-in-flight protection per action.
  */
 export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPageProps) {
   const [entries, setEntries] = useState<InvitationEntry[]>(() =>
@@ -144,6 +143,10 @@ export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPage
   }
 
   const hasAnyEntry = entries.length > 0;
+  const readyInvitations = entries
+    .map((entry) => entry.invitation)
+    .filter((inv): inv is Invitation => inv !== null);
+  const pendingCount = readyInvitations.filter((inv) => inv.status === 'PENDING').length;
 
   return (
     <div className="cu-stack">
@@ -169,47 +172,66 @@ export function InvitationsPage({ invitationIds, actingUserId }: InvitationsPage
       {listLoading ? (
         <StatusNotice title="Loading invitations" message="Fetching your invitations..." />
       ) : hasAnyEntry ? (
-        <ul className="cu-stack" aria-label="Invitations">
-          {entries.map((entry) => (
-            <li key={entry.invitationId}>
-              {entry.state === 'loading' ? (
-                <StatusNotice title="Loading invitation" message="Fetching invitation details..." />
+        <section aria-label="Received invitations">
+          <div className="cu-section-header">
+            <h2 className="cu-section-title">Received invitations</h2>
+            <div className="cu-inv-summary-badges">
+              {pendingCount > 0 ? (
+                <span className="cu-badge cu-badge--warning">{pendingCount} pending</span>
               ) : null}
-              {entry.state === 'error' ? (
-                <StatusNotice
-                  title={`Invitation ${entry.invitationId} unavailable`}
-                  message={entry.error}
-                  tone="danger"
-                />
-              ) : null}
-              {entry.state === 'ready' && entry.invitation ? (
-                <InvitationCard
-                  invitation={entry.invitation}
-                  processing={processingId === entry.invitation.invitationId}
-                  onAccept={(id) =>
-                    void runAction(
-                      id,
-                      (invitationId, payload) => invitationsApi.acceptInvitation(invitationId, payload),
-                      'Invitation accepted. You are now a member of the group.',
-                    )
-                  }
-                  onReject={(id) =>
-                    void runAction(
-                      id,
-                      (invitationId, payload) => invitationsApi.rejectInvitation(invitationId, payload),
-                      'Invitation declined.',
-                    )
-                  }
-                />
-              ) : null}
-            </li>
-          ))}
-        </ul>
+              <span className="cu-badge">{entries.length} total</span>
+            </div>
+          </div>
+
+          <ul className="cu-inv-list" aria-label="Invitations">
+            {entries.map((entry) => (
+              <li key={entry.invitationId}>
+                {entry.state === 'loading' ? (
+                  <StatusNotice title="Loading invitation" message="Fetching invitation details..." />
+                ) : null}
+                {entry.state === 'error' ? (
+                  <StatusNotice
+                    title={`Invitation ${entry.invitationId} unavailable`}
+                    message={entry.error}
+                    tone="danger"
+                  />
+                ) : null}
+                {entry.state === 'ready' && entry.invitation ? (
+                  <InvitationCard
+                    invitation={entry.invitation}
+                    processing={processingId === entry.invitation.invitationId}
+                    onAccept={(id) =>
+                      void runAction(
+                        id,
+                        (invitationId, payload) =>
+                          invitationsApi.acceptInvitation(invitationId, payload),
+                        'Invitation accepted. You are now a member of the group.',
+                      )
+                    }
+                    onReject={(id) =>
+                      void runAction(
+                        id,
+                        (invitationId, payload) =>
+                          invitationsApi.rejectInvitation(invitationId, payload),
+                        'Invitation declined.',
+                      )
+                    }
+                  />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : !listError ? (
         <EmptyState
-          icon={<MailIcon size={20} />}
+          icon={<MailIcon size={22} />}
           title="No invitations yet"
-          description="You do not have any group invitations right now."
+          description="You do not have any group invitations right now. When a group owner invites you, it will appear here."
+          action={
+            <a href="/groups" className="cu-btn cu-btn--sm">
+              View my groups
+            </a>
+          }
         />
       ) : null}
     </div>

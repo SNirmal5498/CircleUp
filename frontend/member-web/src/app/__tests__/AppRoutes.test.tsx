@@ -99,4 +99,43 @@ describe('Member Web AppRoutes', () => {
       unmount();
     }
   });
+
+  it('protects /expenses and /groups/:groupId/expenses for unauthenticated visitors and allows ROLE_USER', () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/expenses']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Sign in to CircleUp' })).toBeInTheDocument();
+    unmount();
+
+    const { unmount: unmountNested } = render(
+      <MemoryRouter initialEntries={['/groups/11111111-1111-4111-8111-111111111111/expenses']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Sign in to CircleUp' })).toBeInTheDocument();
+    unmountNested();
+
+    render(
+      <MemoryRouter initialEntries={['/expenses']}>
+        <AuthProvider
+          initialSession={{
+            accessToken: 'member-jwt',
+            user: { id: 'u-1', email: 'member@circleup.test', roles: ['ROLE_USER'] },
+          }}
+        >
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('link', { name: 'Expenses' })).toHaveAttribute('href', '/expenses');
+  });
 });

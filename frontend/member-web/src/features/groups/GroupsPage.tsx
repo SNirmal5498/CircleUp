@@ -3,18 +3,24 @@ import { UsersIcon } from '../../shared/components/Icons';
 import { EmptyState } from '../../shared/components/EmptyState';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { StatusNotice } from '../../shared/components/StatusNotice';
+import { invitationsApi } from '../invitations/api/invitationsApi';
 import { groupsApi } from './api/groupsApi';
 import { CreateGroupForm } from './components/CreateGroupForm';
+import { EditGroupForm } from './components/EditGroupForm';
 import { GroupDetailsPanel } from './components/GroupDetailsPanel';
 import { GroupsList } from './components/GroupsList';
-import type { CreateGroupRequest, GroupDetails, GroupSummary } from './types';
+import type {
+  CreateGroupRequest,
+  GroupDetails,
+  GroupRole,
+  GroupSummary,
+  UpdateGroupRequest,
+} from './types';
 
 interface GroupsPageProps {
   /**
-   * Identifier of the member whose groups are listed (and who creates new
-   * groups). Kept as a prop because Group Service currently trusts the
-   * caller-supplied id; once the Auth JWT contract guarantees AuthUser.id is
-   * the accepted identity, the registered route can pass useAuth().user?.id.
+   * Identifier of the authenticated member. Backend derives authoritative
+   * identity from the validated JWT subject.
    */
   memberUserId: string;
 }
@@ -23,11 +29,12 @@ type ListState = 'loading' | 'ready' | 'error';
 type DetailsState = 'idle' | 'loading' | 'ready' | 'error';
 
 /**
- * Groups feature page. Owns the list/details/create state machines; HTTP stays
- * in groupsApi.ts and rendering stays in the three child components.
+ * Groups feature page: owns create, list, details, edit, archive, leave,
+ * role management, member removal, and invitation sending workflows.
  */
 export function GroupsPage({ memberUserId }: GroupsPageProps) {
   const [summaries, setSummaries] = useState<GroupSummary[] | null>(null);
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [listState, setListState] = useState<ListState>('loading');
   const [listError, setListError] = useState<string>('');
 
@@ -39,6 +46,11 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string>('');
+  const [showEditForm, setShowEditForm] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updateError, setUpdateError] = useState<string>('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string>('');
   const [notice, setNotice] = useState<string>('');
 
   useEffect(() => {
@@ -46,10 +58,11 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
 
     const loadList = async () => {
       try {
-        const loaded = await groupsApi.listGroupsForMember(memberUserId);
+        const loaded = await groupsApi.listGroupsForMember(memberUserId, includeArchived);
         if (!cancelled) {
           setSummaries(loaded);
           setListState('ready');
+          setListError('');
         }
       } catch (error) {
         if (!cancelled) {
@@ -64,14 +77,12 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [memberUserId]);
+  }, [memberUserId, includeArchived]);
 
   useEffect(() => {
     if (!selectedGroupId) {
       return;
     }
-    // Cache check: when the details for exactly this group are already
-    // displayed (e.g. straight after creation), skip the redundant fetch.
     if (detailsState === 'ready' && details !== null && details.groupId === selectedGroupId) {
       return;
     }
@@ -100,28 +111,39 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
     };
   }, [selectedGroupId, details, detailsState]);
 
-  async function refreshList() {
+  async function refreshList(showArchived = includeArchived) {
     try {
-      const loaded = await groupsApi.listGroupsForMember(memberUserId);
+      const loaded = await groupsApi.listGroupsForMember(memberUserId, showArchived);
       setSummaries(loaded);
       setListState('ready');
+      setListError('');
     } catch (error) {
       setListError(error instanceof Error ? error.message : 'Unable to refresh groups.');
       setListState('error');
     }
   }
 
+  async function refreshDetails(groupId: string) {
+    const loaded = await groupsApi.getGroupById(groupId);
+    setDetails(loaded);
+    setDetailsState('ready');
+    setDetailsError('');
+  }
+
   async function handleCreate(request: CreateGroupRequest) {
+    if (creating) {
+      return;
+    }
     setCreating(true);
     setCreateError('');
+    setActionError('');
     setNotice('');
 
     try {
       const created = await groupsApi.createGroup(request);
       setNotice(`Group "${created.name}" was created. You are its owner.`);
       setShowCreateForm(false);
-      // The POST response already contains the full details (members included),
-      // so display them directly instead of issuing a redundant details GET.
+      setShowEditForm(false);
       setDetails(created);
       setDetailsState('ready');
       setDetailsError('');
@@ -134,8 +156,127 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
     }
   }
 
-  // Derived freshness: while details for the currently selected group load,
-  // previously shown details belong to another group and must not display.
+  async function handleUpdate(groupId: string, request: UpdateGroupRequest) {
+    if (updating) {
+      return;
+    }
+    setUpdating(true);
+    setUpdateError('');
+    setActionError('');
+    setNotice('');
+
+    try {
+      const updated = await groupsApi.updateGroup(groupId, request);
+      setDetails(updated);
+      setDetailsState('ready');
+      setDetailsError('');
+      setSelectedGroupId(updated.groupId);
+      setShowEditForm(false);
+      setNotice(`Group "${updated.name}" was updated.`);
+      await refreshList();
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : 'Unable to update the group.');
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  async function handleArchive(groupId: string) {
+    if (actionBusy) {
+      return;
+    }
+    setActionBusy(true);
+    setActionError('');
+    setNotice('');
+
+    try {
+      const archived = await groupsApi.archiveGroup(groupId);
+      setDetails(archived);
+      setDetailsState('ready');
+      setShowEditForm(false);
+      setNotice(`Group "${archived.name}" has been archived.`);
+      await refreshList();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to archive the group.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleLeave(groupId: string) {
+    if (actionBusy) {
+      return;
+    }
+    setActionBusy(true);
+    setActionError('');
+    setNotice('');
+
+    try {
+      await groupsApi.leaveGroup(groupId);
+      setSelectedGroupId(null);
+      setDetails(null);
+      setDetailsState('idle');
+      setShowEditForm(false);
+      setNotice('You have left the group.');
+      await refreshList();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to leave the group.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleUpdateMemberRole(groupId: string, userId: string, role: GroupRole) {
+    if (actionBusy) {
+      return;
+    }
+    setActionBusy(true);
+    setActionError('');
+    setNotice('');
+
+    try {
+      await groupsApi.updateMemberRole(groupId, userId, role);
+      await refreshDetails(groupId);
+      setNotice(`Member role updated to ${role}.`);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to update member role.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleRemoveMember(groupId: string, userId: string) {
+    if (actionBusy) {
+      return;
+    }
+    setActionBusy(true);
+    setActionError('');
+    setNotice('');
+
+    try {
+      await groupsApi.removeMember(groupId, userId);
+      await refreshDetails(groupId);
+      setNotice('Member removed from the group.');
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to remove member.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleInviteMember(groupId: string, inviteeUserId: string): Promise<boolean> {
+    setActionError('');
+    setNotice('');
+    try {
+      await invitationsApi.createInvitation(groupId, { inviteeUserId });
+      setNotice('Invitation sent.');
+      return true;
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to send invitation.');
+      return false;
+    }
+  }
+
   const showDetailsLoading =
     selectedGroupId !== null &&
     (detailsState === 'loading' ||
@@ -160,6 +301,9 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
             onClick={() => {
               setNotice('');
               setCreateError('');
+              setUpdateError('');
+              setActionError('');
+              setShowEditForm(false);
               setShowCreateForm(true);
             }}
           >
@@ -191,19 +335,61 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
         <StatusNotice title="Could not create group" message={createError} tone="danger" />
       ) : null}
 
+      {updateError ? (
+        <StatusNotice title="Could not update group" message={updateError} tone="danger" />
+      ) : null}
+
+      {actionError ? (
+        <StatusNotice title="Action could not be completed" message={actionError} tone="danger" />
+      ) : null}
+
       {detailsState === 'error' && selectedGroupId !== null ? (
         <StatusNotice title="Group details unavailable" message={detailsError} tone="danger" />
       ) : null}
 
       {showDetails && details ? (
-        <GroupDetailsPanel
-          details={details}
-          onBack={() => {
-            setSelectedGroupId(null);
-            setDetailsState('idle');
-            setDetails(null);
-          }}
-        />
+        <>
+          {showEditForm ? (
+            <EditGroupForm
+              group={details}
+              updating={updating}
+              onUpdate={handleUpdate}
+              onCancel={() => {
+                setUpdateError('');
+                setShowEditForm(false);
+              }}
+            />
+          ) : null}
+          <GroupDetailsPanel
+            details={details}
+            currentUserId={memberUserId}
+            busy={actionBusy || updating}
+            onBack={() => {
+              setShowEditForm(false);
+              setUpdateError('');
+              setActionError('');
+              setSelectedGroupId(null);
+              setDetailsState('idle');
+              setDetails(null);
+            }}
+            onEdit={() => {
+              setNotice('');
+              setUpdateError('');
+              setActionError('');
+              setShowCreateForm(false);
+              setShowEditForm(true);
+            }}
+            onArchive={() => void handleArchive(details.groupId)}
+            onLeave={() => void handleLeave(details.groupId)}
+            onUpdateMemberRole={(userId, role) =>
+              void handleUpdateMemberRole(details.groupId, userId, role)
+            }
+            onRemoveMember={(userId) => void handleRemoveMember(details.groupId, userId)}
+            onInviteMember={(inviteeUserId) =>
+              handleInviteMember(details.groupId, inviteeUserId)
+            }
+          />
+        </>
       ) : (
         <>
           {listState === 'loading' ? (
@@ -216,7 +402,11 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
               title="No groups yet"
               description="Create your first group to start planning together."
               action={
-                <button type="button" className="cu-btn cu-btn--primary" onClick={() => setShowCreateForm(true)}>
+                <button
+                  type="button"
+                  className="cu-btn cu-btn--primary"
+                  onClick={() => setShowCreateForm(true)}
+                >
                   Create your first group
                 </button>
               }
@@ -227,13 +417,27 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
             <section aria-label="Groups list">
               <div className="cu-section-header">
                 <h2 className="cu-section-title">Your groups</h2>
-                <span className="cu-badge">{summaries.length} groups</span>
+                <div className="cu-inv-summary-badges">
+                  <label className="cu-group-meta-inline cu-group-filter-toggle">
+                    <input
+                      type="checkbox"
+                      checked={includeArchived}
+                      onChange={(event) => {
+                        setIncludeArchived(event.target.checked);
+                        setListState('loading');
+                      }}
+                    />
+                    <span>Show archived</span>
+                  </label>
+                  <span className="cu-badge">{summaries.length} groups</span>
+                </div>
               </div>
               <GroupsList
                 groups={summaries}
                 selectedGroupId={selectedGroupId}
                 onSelect={(groupId) => {
                   setNotice('');
+                  setActionError('');
                   setDetailsState('loading');
                   setSelectedGroupId(groupId);
                 }}

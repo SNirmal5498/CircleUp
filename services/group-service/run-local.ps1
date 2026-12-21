@@ -29,7 +29,9 @@ if (-not (Test-Path $envFile)) {
     exit 1
 }
 
-$required = @('DB_HOST', 'DB_PORT', 'DB_NAME', 'USER_DB_USERNAME', 'USER_DB_PASSWORD')
+$required = @('DB_HOST', 'DB_PORT', 'DB_NAME', 'USER_DB_USERNAME', 'USER_DB_PASSWORD', 'CIRCLEUP_JWT_SECRET')
+$optional = @('JWT_ISSUER', 'AUTH_TOKEN_VERSION_KEY_PREFIX', 'REDIS_HOST', 'REDIS_PORT', 'REDIS_USERNAME', 'REDIS_PASSWORD', 'REDIS_SSL_ENABLED')
+$allowed  = $required + $optional
 
 Get-Content -LiteralPath $envFile | ForEach-Object {
     $line = $_.Trim()
@@ -43,7 +45,7 @@ Get-Content -LiteralPath $envFile | ForEach-Object {
     } elseif ($val.StartsWith("'") -and $val.EndsWith("'")) {
         $val = $val.Substring(1, $val.Length - 2)
     }
-    if ($required -contains $key) {
+    if ($allowed -contains $key) {
         Set-Item -Path ('Env:' + $key) -Value $val
     }
 }

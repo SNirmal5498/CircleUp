@@ -1,15 +1,10 @@
 package com.circleup.group_service.dto;
 
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 /**
  * Request body for PUT /api/groups/{groupId}.
- *
- * name/description are optional (null keeps the stored value).
- * requestingUserId names the caller and is currently an UNVERIFIED payload
- * value; owner enforcement becomes cryptographic once the Auth JWT contract
- * is integrated (see SecurityConfig).
+ * Caller identity is always derived from the validated JWT subject; requestingUserId is ignored if supplied.
  */
 public record GroupUpdateRequestDTO(
 
@@ -19,7 +14,9 @@ public record GroupUpdateRequestDTO(
         @Size(max = 2000, message = "description must be at most 2000 characters")
         String description,
 
-        @NotBlank(message = "requestingUserId must not be blank")
         String requestingUserId
 ) {
+    public GroupUpdateRequestDTO(String name, String description) {
+        this(name, description, null);
+    }
 }
