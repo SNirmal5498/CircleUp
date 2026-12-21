@@ -3,12 +3,13 @@ package com.circleup.expense.api;
 import com.circleup.expense.api.dto.GroupBalanceSummaryResponse;
 import com.circleup.expense.api.dto.ParticipantBalanceDetailResponse;
 import com.circleup.expense.api.dto.SimplifiedDebtsResponse;
+import com.circleup.expense.security.AuthenticatedUserSupport;
 import com.circleup.expense.service.BalanceService;
 import com.circleup.expense.service.ExpenseAccessPolicy;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,8 +33,8 @@ public class BalanceController {
 	@GetMapping("/group/{groupId}/balances")
 	public ResponseEntity<GroupBalanceSummaryResponse> getGroupBalances(
 			@PathVariable UUID groupId,
-			@RequestHeader(value = "X-User-Id", required = false) String actorHeader) {
-		UUID actorId = accessPolicy.resolveOptionalActorUserId(actorHeader);
+			Authentication authentication) {
+		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		accessPolicy.assertCanAccessGroup(actorId, groupId);
 		return ResponseEntity.ok(GroupBalanceSummaryResponse.from(balanceService.getGroupBalances(groupId)));
 	}
@@ -42,8 +43,8 @@ public class BalanceController {
 	public ResponseEntity<ParticipantBalanceDetailResponse> getParticipantBalance(
 			@PathVariable UUID groupId,
 			@PathVariable UUID userId,
-			@RequestHeader(value = "X-User-Id", required = false) String actorHeader) {
-		UUID actorId = accessPolicy.resolveOptionalActorUserId(actorHeader);
+			Authentication authentication) {
+		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		accessPolicy.assertCanAccessGroup(actorId, groupId);
 		return ResponseEntity.ok(
 				ParticipantBalanceDetailResponse.from(balanceService.getParticipantBalance(groupId, userId))
@@ -53,8 +54,8 @@ public class BalanceController {
 	@GetMapping("/group/{groupId}/simplified-debts")
 	public ResponseEntity<SimplifiedDebtsResponse> getSimplifiedDebts(
 			@PathVariable UUID groupId,
-			@RequestHeader(value = "X-User-Id", required = false) String actorHeader) {
-		UUID actorId = accessPolicy.resolveOptionalActorUserId(actorHeader);
+			Authentication authentication) {
+		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		accessPolicy.assertCanAccessGroup(actorId, groupId);
 		return ResponseEntity.ok(SimplifiedDebtsResponse.from(balanceService.getGroupBalances(groupId)));
 	}

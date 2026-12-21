@@ -1,5 +1,6 @@
 package com.circleup.expense.service;
 
+import com.circleup.expense.client.GroupMembershipClient;
 import com.circleup.expense.domain.BalanceStatus;
 import com.circleup.expense.domain.Expense;
 import com.circleup.expense.domain.Settlement;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -38,11 +41,16 @@ class SettlementServiceTest {
 	@Autowired
 	private SettlementService settlementService;
 
+	@MockitoBean
+	private GroupMembershipClient groupMembershipClient;
+
 	@Test
 	void recordsPartialAndFullSettlementsAndRecalculatesBalances() {
 		UUID groupId = UUID.randomUUID();
 		UUID creditor = UUID.randomUUID();
 		UUID debtor = UUID.randomUUID();
+		when(groupMembershipClient.isGroupMember(groupId, debtor)).thenReturn(true);
+		when(groupMembershipClient.isGroupMember(groupId, creditor)).thenReturn(true);
 
 		expenseService.createFixedExpense(
 				groupId,
@@ -95,6 +103,9 @@ class SettlementServiceTest {
 		UUID creditor = UUID.randomUUID();
 		UUID debtor = UUID.randomUUID();
 		UUID outsider = UUID.randomUUID();
+		when(groupMembershipClient.isGroupMember(groupId, debtor)).thenReturn(true);
+		when(groupMembershipClient.isGroupMember(groupId, creditor)).thenReturn(true);
+		when(groupMembershipClient.isGroupMember(groupId, outsider)).thenReturn(false);
 
 		expenseService.createFixedExpense(
 				groupId,
@@ -109,29 +120,34 @@ class SettlementServiceTest {
 		);
 
 		assertThatThrownBy(() -> settlementService.recordSettlement(new RecordSettlementCommand(
-				groupId, debtor, creditor, BigDecimal.ZERO, null, null, null
+				groupId, debtor, creditor, BigDecimal.ZERO, null, null, debtor
 		))).isInstanceOf(IllegalArgumentException.class);
 
 		assertThatThrownBy(() -> settlementService.recordSettlement(new RecordSettlementCommand(
-				groupId, debtor, creditor, new BigDecimal("-5.00"), null, null, null
+				groupId, debtor, creditor, new BigDecimal("-5.00"), null, null, debtor
 		))).isInstanceOf(IllegalArgumentException.class);
 
 		assertThatThrownBy(() -> settlementService.recordSettlement(new RecordSettlementCommand(
-				groupId, debtor, debtor, new BigDecimal("10.00"), null, null, null
+				groupId, debtor, debtor, new BigDecimal("10.00"), null, null, debtor
 		))).isInstanceOf(IllegalArgumentException.class);
 
 		assertThatThrownBy(() -> settlementService.recordSettlement(new RecordSettlementCommand(
-				groupId, outsider, creditor, new BigDecimal("10.00"), null, null, null
+				groupId, outsider, creditor, new BigDecimal("10.00"), null, null, creditor
 		))).isInstanceOf(IllegalArgumentException.class);
+
+		// Missing actor rejected
+		assertThatThrownBy(() -> settlementService.recordSettlement(new RecordSettlementCommand(
+				groupId, debtor, creditor, new BigDecimal("10.00"), null, null, null
+		))).isInstanceOf(ExpenseAccessDeniedException.class);
 
 		// Creditor cannot settle to debtor
 		assertThatThrownBy(() -> settlementService.recordSettlement(new RecordSettlementCommand(
-				groupId, creditor, debtor, new BigDecimal("10.00"), null, null, null
+				groupId, creditor, debtor, new BigDecimal("10.00"), null, null, creditor
 		))).isInstanceOf(SettlementConflictException.class);
 
 		// Overpayment rejected
 		assertThatThrownBy(() -> settlementService.recordSettlement(new RecordSettlementCommand(
-				groupId, debtor, creditor, new BigDecimal("40.01"), null, null, null
+				groupId, debtor, creditor, new BigDecimal("40.01"), null, null, debtor
 		))).isInstanceOf(SettlementConflictException.class);
 
 		// Unauthorized 3rd-party actor rejected
@@ -153,6 +169,8 @@ class SettlementServiceTest {
 		UUID groupId = UUID.randomUUID();
 		UUID creditor = UUID.randomUUID();
 		UUID debtor = UUID.randomUUID();
+		when(groupMembershipClient.isGroupMember(groupId, debtor)).thenReturn(true);
+		when(groupMembershipClient.isGroupMember(groupId, creditor)).thenReturn(true);
 
 		Expense expense = expenseService.createEqualExpense(
 				groupId,
@@ -193,6 +211,8 @@ class SettlementServiceTest {
 		UUID groupId = UUID.randomUUID();
 		UUID creditor = UUID.randomUUID();
 		UUID debtor = UUID.randomUUID();
+		when(groupMembershipClient.isGroupMember(groupId, debtor)).thenReturn(true);
+		when(groupMembershipClient.isGroupMember(groupId, creditor)).thenReturn(true);
 
 		expenseService.createFixedExpense(
 				groupId,
