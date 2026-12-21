@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { httpClient } from '../../../shared/api/httpClient';
-import { mediaApi, uploadFileToPresignedUrl } from '../api/mediaApi';
+import {
+  downloadFileFromPresignedUrl,
+  mediaApi,
+  uploadFileToPresignedUrl,
+} from '../api/mediaApi';
 import type {
   AlbumResponse,
   DownloadUrlResponse,
@@ -210,5 +214,93 @@ describe('mediaApi', () => {
       mediaApi.uploadMediaFile({ groupId: 'group-1', file: videoFile }),
     ).rejects.toThrow(/video uploads are not currently enabled/i);
     expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it('calls cancelUpload endpoint and cancels PENDING uploads on presigned PUT failure without masking the error', async () => {
+    const postSpy = vi.spyOn(httpClient, 'post').mockResolvedValueOnce({ data: undefined });
+    await expect(mediaApi.cancelUpload('media-99')).resolves.toBeUndefined();
+    expect(postSpy).toHaveBeenCalledWith('/media/media-99/cancel');
+
+    const uploadInit: UploadUrlResponse = {
+      mediaId: 'media-100',
+      uploadUrl: 'http://localhost:9000/circleup-media/obj?sig=1',
+      requiredHeaders: { 'Content-Type': 'image/jpeg' },
+      expiresAt: '2026-12-19T10:15:00Z',
+      uploadStatus: 'PENDING',
+    };
+
+    postSpy
+      .mockResolvedValueOnce({ data: uploadInit })
+      .mockRejectedValueOnce(new Error('Cancel endpoint unavailable'));
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 500 }));
+
+    const file = new File(['data'], 'fail.jpg', { type: 'image/jpeg' });
+    await expect(
+      mediaApi.uploadMediaFile({ groupId: 'group-1', file }),
+    ).rejects.toThrow(/HTTP 500/);
+
+    expect(postSpy).toHaveBeenCalledWith('/media/media-100/cancel');
+  });
+
+  it('downloads from presigned URL via fetch without credentials and triggers anchor download with original filename', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob(['png-bytes'], { type: 'image/png' }), { status: 200 }),
+    );
+    globalThis.fetch = fetchMock;
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:http://localhost:5173/mock-obj-url');
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => undefined);
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    const appendedAnchors: HTMLAnchorElement[] = [];
+    const origAppend = document.body.appendChild.bind(document.body);
+    vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
+      if (node instanceof HTMLAnchorElement) {
+        appendedAnchors.push(node);
+      }
+      return origAppend(node);
+    });
+
+    await downloadFileFromPresignedUrl(
+      'http://localhost:9000/circleup-media/sunset.jpg?X-Amz-Signature=sig',
+      'sunset.jpg',
+    );
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:9000/circleup-media/sunset.jpg?X-Amz-Signature=sig',
+      {
+        method: 'GET',
+        credentials: 'omit',
+      },
+    );
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(appendedAnchors).toHaveLength(1);
+    expect(appendedAnchors[0].getAttribute('href')).toBe(
+      'blob:http://localhost:5173/mock-obj-url',
+    );
+    expect(appendedAnchors[0].getAttribute('download')).toBe('sunset.jpg');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1000);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:http://localhost:5173/mock-obj-url');
+    vi.useRealTimers();
+  });
+
+  it('throws when presigned download GET fails', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));
+
+    await expect(
+      downloadFileFromPresignedUrl(
+        'http://localhost:9000/circleup-media/sunset.jpg?sig=expired',
+        'sunset.jpg',
+      ),
+    ).rejects.toThrow(/HTTP 403/);
   });
 });

@@ -66,6 +66,43 @@ export async function uploadFileToPresignedUrl(
   }
 }
 
+/**
+ * Downloads a file directly from a presigned MinIO GET URL as a Blob and triggers
+ * a browser download with the specified original filename.
+ * Explicitly omits Authorization headers and application cookies (credentials: 'omit').
+ */
+export async function downloadFileFromPresignedUrl(
+  downloadUrl: string,
+  filename: string,
+): Promise<void> {
+  const response = await fetch(downloadUrl, {
+    method: 'GET',
+    credentials: 'omit',
+  });
+
+  if (!response.ok) {
+    throw new Error(`Presigned download failed with HTTP ${response.status}.`);
+  }
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename.trim() || 'download';
+  anchor.rel = 'noopener noreferrer';
+  anchor.style.display = 'none';
+
+  document.body.appendChild(anchor);
+  try {
+    anchor.click();
+  } finally {
+    document.body.removeChild(anchor);
+    window.setTimeout(() => {
+      URL.revokeObjectURL(objectUrl);
+    }, 1000);
+  }
+}
+
 export const mediaApi = {
   async createAlbum(payload: CreateAlbumRequest): Promise<AlbumResponse> {
     const { data } = await httpClient.post<AlbumResponse>('/media/albums', payload);
@@ -106,6 +143,10 @@ export const mediaApi = {
   async completeUpload(payload: CompleteUploadRequest): Promise<MediaItemResponse> {
     const { data } = await httpClient.post<MediaItemResponse>('/media/complete', payload);
     return data;
+  },
+
+  async cancelUpload(mediaId: string): Promise<void> {
+    await httpClient.post(`/media/${encodeURIComponent(mediaId)}/cancel`);
   },
 
   async listGroupMedia(
@@ -185,11 +226,20 @@ export const mediaApi = {
       ...(trimmedCaption ? { caption: trimmedCaption } : {}),
     });
 
-    await uploadFileToPresignedUrl(
-      uploadInit.uploadUrl,
-      file,
-      uploadInit.requiredHeaders,
-    );
+    try {
+      await uploadFileToPresignedUrl(
+        uploadInit.uploadUrl,
+        file,
+        uploadInit.requiredHeaders,
+      );
+    } catch (uploadError) {
+      try {
+        await mediaApi.cancelUpload(uploadInit.mediaId);
+      } catch {
+        // Best-effort cleanup so original upload failure is never masked.
+      }
+      throw uploadError;
+    }
 
     return mediaApi.completeUpload({ mediaId: uploadInit.mediaId });
   },
