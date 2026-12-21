@@ -82,6 +82,9 @@ describe('AlbumDetailPage', () => {
       expiresAt: '2026-12-19T10:20:00Z',
     });
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const downloadFileSpy = vi
+      .spyOn(mediaApiModule, 'downloadFileFromPresignedUrl')
+      .mockResolvedValue(undefined);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     const deleteSpy = vi
       .spyOn(mediaApiModule.mediaApi, 'deleteMediaItem')
@@ -105,12 +108,12 @@ describe('AlbumDetailPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     await waitFor(() => {
-      expect(openSpy).toHaveBeenCalledWith(
+      expect(downloadFileSpy).toHaveBeenCalledWith(
         'http://localhost:9000/circleup-media/sunset.jpg?sig=1',
-        '_blank',
-        'noopener,noreferrer',
+        'sunset.jpg',
       );
     });
+    expect(openSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => {
@@ -194,6 +197,7 @@ describe('AlbumDetailPage', () => {
 
     const createUrlSpy = vi.spyOn(mediaApiModule.mediaApi, 'createUploadUrl');
     const presignedPutSpy = vi.spyOn(mediaApiModule, 'uploadFileToPresignedUrl');
+    const cancelSpy = vi.spyOn(mediaApiModule.mediaApi, 'cancelUpload').mockResolvedValue(undefined);
     const completeSpy = vi.spyOn(mediaApiModule.mediaApi, 'completeUpload');
 
     renderPage();
@@ -215,7 +219,7 @@ describe('AlbumDetailPage', () => {
       expect(screen.getByText('Private album upload denied')).toBeInTheDocument();
     });
 
-    // Stage 2 failure (MinIO PUT)
+    // Stage 2 failure (MinIO PUT) — cancels PENDING upload and preserves original error even if cancel fails
     createUrlSpy.mockResolvedValueOnce({
       mediaId: sampleMedia.id,
       uploadUrl: 'http://localhost:9000/circleup-media/put?sig=1',
@@ -224,6 +228,7 @@ describe('AlbumDetailPage', () => {
       uploadStatus: 'PENDING',
     });
     presignedPutSpy.mockRejectedValueOnce(new Error('Presigned upload failed with HTTP 403.'));
+    cancelSpy.mockRejectedValueOnce(new Error('Cancel request failed'));
     fireEvent.change(screen.getByLabelText('Choose image file'), {
       target: { files: [file] },
     });
@@ -231,6 +236,7 @@ describe('AlbumDetailPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Presigned upload failed with HTTP 403.')).toBeInTheDocument();
     });
+    expect(cancelSpy).toHaveBeenCalledWith(sampleMedia.id);
 
     // Stage 3 failure (completeUpload)
     createUrlSpy.mockResolvedValueOnce({
@@ -269,6 +275,35 @@ describe('AlbumDetailPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Album not found')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    });
+  });
+
+  it('shows an error notice when downloading a media item fails', async () => {
+    vi.spyOn(mediaApiModule.mediaApi, 'getAlbumById').mockResolvedValue(sampleAlbum);
+    vi.spyOn(mediaApiModule.mediaApi, 'listAlbumMedia').mockResolvedValue({
+      content: [sampleMedia],
+      page: 0,
+      size: 12,
+      totalElements: 1,
+      totalPages: 1,
+    });
+    vi.spyOn(mediaApiModule.mediaApi, 'getDownloadUrl').mockResolvedValue({
+      mediaId: sampleMedia.id,
+      downloadUrl: 'http://localhost:9000/circleup-media/sunset.jpg?sig=1',
+      expiresAt: '2026-12-19T10:20:00Z',
+    });
+    vi.spyOn(mediaApiModule, 'downloadFileFromPresignedUrl').mockRejectedValue(
+      new Error('Presigned download failed with HTTP 403.'),
+    );
+
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByText('sunset.jpg')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => {
+      expect(screen.getByText('Presigned download failed with HTTP 403.')).toBeInTheDocument();
     });
   });
 });
