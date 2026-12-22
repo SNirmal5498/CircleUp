@@ -313,6 +313,16 @@ public class AuthService {
 	) {
 	}
 
+	@Transactional(readOnly = true)
+	public boolean isEmailVerified(UUID userId) {
+		if (userId == null) {
+			return false;
+		}
+		return authUserRepository.findById(userId)
+				.map(AuthUser::isEmailVerified)
+				.orElse(false);
+	}
+
 	private AuthResponse buildAuthResponse(AuthUser user) {
 		List<String> roles = List.of(user.getRole().name());
 		String accessToken = jwtService.generateAccessToken(user.getId().toString(), roles, user.getTokenVersion());

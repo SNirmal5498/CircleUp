@@ -39,14 +39,61 @@ describe('MediaAlbumsPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('validates group UUID and loads albums, empty state, and navigation', async () => {
+  it('selects group by name, omits manual UUID input, loads albums, empty state, and navigation', async () => {
+    vi.spyOn(groupsApi, 'listGroupsForMember').mockResolvedValue([sampleGroup]);
     const listSpy = vi
       .spyOn(mediaApi, 'listGroupAlbums')
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([sampleAlbum]);
 
+    const mockAuth = {
+      status: 'authenticated' as const,
+      isAuthenticated: true,
+      user: { id: '33333333-3333-3333-3333-333333333333', email: 'a@example.com', roles: ['ROLE_USER'] },
+      accessToken: 'tok',
+      hasRole: () => false,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      refreshSession: vi.fn(),
+      setSession: vi.fn(),
+      clearSession: vi.fn(),
+    };
+
     render(
-      <MemoryRouter initialEntries={['/media']}>
+      <AuthContext.Provider value={mockAuth}>
+        <MemoryRouter initialEntries={['/media']}>
+          <Routes>
+            <Route path="/media" element={<MediaAlbumsPage />} />
+            <Route path="/media/albums/:albumId" element={<div>Album Detail Target</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByLabelText('Group ID (UUID)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Advanced: Enter Group ID manually/i)).not.toBeInTheDocument();
+
+    const select = await screen.findByLabelText('Select Group');
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'Goa Trip Squad' })).toBeInTheDocument();
+    });
+
+    fireEvent.change(select, { target: { value: GROUP_ID } });
+    await waitFor(() => {
+      expect(screen.getByText('No albums yet')).toBeInTheDocument();
+    });
+    expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'New Album' })[0]);
+    expect(screen.getByLabelText('Title (required)')).toBeInTheDocument();
+  });
+
+  it('navigates from an album card to album detail', async () => {
+    vi.spyOn(mediaApi, 'listGroupAlbums').mockResolvedValueOnce([sampleAlbum]);
+
+    render(
+      <MemoryRouter initialEntries={[`/media?groupId=${GROUP_ID}`]}>
         <Routes>
           <Route path="/media" element={<MediaAlbumsPage />} />
           <Route path="/media/albums/:albumId" element={<div>Album Detail Target</div>} />
@@ -54,20 +101,6 @@ describe('MediaAlbumsPage', () => {
       </MemoryRouter>,
     );
 
-    const groupInput = screen.getByLabelText('Group ID (UUID)');
-    fireEvent.change(groupInput, { target: { value: 'not-a-uuid' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Load Albums' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/valid group uuid/i);
-
-    fireEvent.change(groupInput, { target: { value: GROUP_ID } });
-    fireEvent.click(screen.getByRole('button', { name: 'Load Albums' }));
-
-    await waitFor(() => {
-      expect(screen.getByText('No albums yet')).toBeInTheDocument();
-    });
-    expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Load Albums' }));
     await waitFor(() => {
       expect(screen.getByText('College Trip')).toBeInTheDocument();
     });
@@ -213,5 +246,124 @@ describe('MediaAlbumsPage', () => {
       expect(screen.getByText('College Trip')).toBeInTheDocument();
     });
     expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
+  });
+
+  it('switches to All Group Media tab and loads group media with view/download actions', async () => {
+    vi.spyOn(groupsApi, 'listGroupsForMember').mockResolvedValue([sampleGroup]);
+    vi.spyOn(mediaApi, 'listGroupAlbums').mockResolvedValue([sampleAlbum]);
+    const listGroupMediaSpy = vi.spyOn(mediaApi, 'listGroupMedia').mockResolvedValue({
+      items: [
+        {
+          id: '44444444-4444-4444-4444-444444444444',
+          albumId: sampleAlbum.id,
+          groupId: GROUP_ID,
+          uploadedBy: '33333333-3333-3333-3333-333333333333',
+          mediaType: 'IMAGE',
+          originalFilename: 'beach.png',
+          contentType: 'image/png',
+          fileSizeBytes: 2048,
+          uploadStatus: 'READY',
+          caption: 'Sunset',
+          createdAt: '2026-12-20T10:00:00Z',
+        },
+      ],
+      page: 0,
+      size: 12,
+      totalItems: 1,
+      totalPages: 1,
+    });
+    const dlSpy = vi.spyOn(mediaApi, 'getDownloadUrl').mockResolvedValue({
+      mediaId: '44444444-4444-4444-4444-444444444444',
+      downloadUrl: 'http://localhost:9000/circleup-media/beach.png?sig=1',
+      expiresAt: '2026-12-20T10:15:00Z',
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/media?groupId=${GROUP_ID}`]}>
+        <Routes>
+          <Route path="/media" element={<MediaAlbumsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('College Trip')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'All Group Media' }));
+    await waitFor(() => {
+      expect(screen.getByText('beach.png')).toBeInTheDocument();
+    });
+    expect(listGroupMediaSpy).toHaveBeenCalledWith(GROUP_ID, { page: 0, size: 12 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    await waitFor(() => {
+      expect(screen.getByRole('img', { name: 'beach.png' })).toBeInTheDocument();
+    });
+    expect(dlSpy).toHaveBeenCalledWith('44444444-4444-4444-4444-444444444444');
+  });
+
+  it('omits manual Group ID input and shows empty state when user has no groups', async () => {
+    vi.spyOn(groupsApi, 'listGroupsForMember').mockResolvedValue([]);
+    const mockAuth = {
+      status: 'authenticated' as const,
+      isAuthenticated: true,
+      user: { id: '33333333-3333-3333-3333-333333333333', email: 'a@example.com', roles: ['ROLE_USER'] },
+      accessToken: 'tok',
+      hasRole: () => false,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      refreshSession: vi.fn(),
+      setSession: vi.fn(),
+      clearSession: vi.fn(),
+    };
+
+    render(
+      <AuthContext.Provider value={mockAuth}>
+        <MemoryRouter initialEntries={['/media']}>
+          <Routes>
+            <Route path="/media" element={<MediaAlbumsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    const select = await screen.findByLabelText('Select Group');
+    await waitFor(() => {
+      expect(select).toBeDisabled();
+      expect(screen.getByRole('option', { name: /No groups available/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText('Group ID (UUID)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Advanced: Enter Group ID manually/i)).not.toBeInTheDocument();
+  });
+
+  it('surfaces a warning notice when loading user groups fails', async () => {
+    vi.spyOn(groupsApi, 'listGroupsForMember').mockRejectedValue(new Error('Groups service unreachable'));
+    const mockAuth = {
+      status: 'authenticated' as const,
+      isAuthenticated: true,
+      user: { id: '33333333-3333-3333-3333-333333333333', email: 'a@example.com', roles: ['ROLE_USER'] },
+      accessToken: 'tok',
+      hasRole: () => false,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      refreshSession: vi.fn(),
+      setSession: vi.fn(),
+      clearSession: vi.fn(),
+    };
+
+    render(
+      <AuthContext.Provider value={mockAuth}>
+        <MemoryRouter initialEntries={['/media']}>
+          <Routes>
+            <Route path="/media" element={<MediaAlbumsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByText('Groups service unreachable')).toBeInTheDocument();
   });
 });

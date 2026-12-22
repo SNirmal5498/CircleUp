@@ -3,9 +3,13 @@ package com.circleup.group_service.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -183,7 +187,8 @@ public class InvitationService {
             invitation.setCreatedAt(now);
             invitation.setUpdatedAt(now);
             invitation.setExpiresAt(now.plus(invitationExpiration));
-            return toResponse(invitationRepository.save(invitation));
+            Invitation saved = invitationRepository.save(invitation);
+            return toResponse(saved, group.getName(), resolveInviterName(saved.getInvitedByUserId()));
         });
     }
 
@@ -235,22 +240,41 @@ public class InvitationService {
             throw new GroupOperationForbiddenException(
                     "Only the invited user or a group owner may view this invitation");
         }
-        return toResponse(invitation);
+        return toResponse(
+                invitation,
+                resolveGroupName(invitation.getGroupId()),
+                resolveInviterName(invitation.getInvitedByUserId()));
     }
 
     @Transactional(readOnly = true)
     public List<InvitationResponseDTO> listInvitationsForUser(String authenticatedUserId, String statusFilter) {
+        List<Invitation> invitations;
         if (statusFilter != null && !statusFilter.isBlank()) {
             String normalized = statusFilter.trim().toUpperCase();
-            return invitationRepository
-                    .findByInviteeUserIdAndStatusOrderByCreatedAtDesc(authenticatedUserId, normalized)
-                    .stream()
-                    .map(this::toResponse)
-                    .toList();
+            invitations = invitationRepository
+                    .findByInviteeUserIdAndStatusOrderByCreatedAtDesc(authenticatedUserId, normalized);
+        } else {
+            invitations = invitationRepository.findByInviteeUserIdOrderByCreatedAtDesc(authenticatedUserId);
         }
-        return invitationRepository.findByInviteeUserIdOrderByCreatedAtDesc(authenticatedUserId)
-                .stream()
-                .map(this::toResponse)
+        if (invitations.isEmpty()) {
+            return List.of();
+        }
+        Set<String> groupIds = invitations.stream()
+                .map(Invitation::getGroupId)
+                .collect(Collectors.toSet());
+        Map<String, String> groupNamesById = groupRepository.findAllById(groupIds).stream()
+                .filter(g -> g.getName() != null)
+                .collect(Collectors.toMap(Group::getGroupId, Group::getName, (existing, replacement) -> existing));
+        Set<String> inviterIds = invitations.stream()
+                .map(Invitation::getInvitedByUserId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+        Map<String, String> inviterNamesById = resolveInviterNames(inviterIds);
+        return invitations.stream()
+                .map(invitation -> toResponse(
+                        invitation,
+                        groupNamesById.get(invitation.getGroupId()),
+                        inviterNamesById.get(invitation.getInvitedByUserId())))
                 .toList();
     }
 
@@ -283,7 +307,8 @@ public class InvitationService {
 
         invitation.setStatus(STATUS_ACCEPTED);
         invitation.setUpdatedAt(now);
-        return toResponse(invitationRepository.save(invitation));
+        Invitation saved = invitationRepository.save(invitation);
+        return toResponse(saved, group.getName(), resolveInviterName(saved.getInvitedByUserId()));
     }
 
     @Transactional
@@ -294,7 +319,8 @@ public class InvitationService {
 
         invitation.setStatus(STATUS_DECLINED);
         invitation.setUpdatedAt(Instant.now(clock));
-        return toResponse(invitationRepository.save(invitation));
+        Invitation saved = invitationRepository.save(invitation);
+        return toResponse(saved, ctx.group().getName(), resolveInviterName(saved.getInvitedByUserId()));
     }
 
     @Transactional
@@ -311,7 +337,8 @@ public class InvitationService {
 
         invitation.setStatus(STATUS_CANCELLED);
         invitation.setUpdatedAt(Instant.now(clock));
-        return toResponse(invitationRepository.save(invitation));
+        Invitation saved = invitationRepository.save(invitation);
+        return toResponse(saved, ctx.group().getName(), resolveInviterName(saved.getInvitedByUserId()));
     }
 
     /**
@@ -358,7 +385,28 @@ public class InvitationService {
                 .orElseThrow(() -> new InvitationNotFoundException(invitationId));
     }
 
-    private InvitationResponseDTO toResponse(Invitation invitation) {
+    private String resolveGroupName(String groupId) {
+        return groupRepository.findById(groupId)
+                .map(Group::getName)
+                .orElse(null);
+    }
+
+    private String resolveInviterName(String inviterUserId) {
+        if (inviterUserId == null || inviterUserId.isBlank()) {
+            return null;
+        }
+        return resolveInviterNames(Set.of(inviterUserId)).get(inviterUserId);
+    }
+
+    private Map<String, String> resolveInviterNames(Collection<String> inviterUserIds) {
+        if (userDirectoryClient == null || inviterUserIds == null || inviterUserIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> names = userDirectoryClient.findDisplayNamesByUserIds(inviterUserIds);
+        return names != null ? names : Map.of();
+    }
+
+    private InvitationResponseDTO toResponse(Invitation invitation, String groupName, String inviterName) {
         return new InvitationResponseDTO(
                 invitation.getInvitationId(),
                 invitation.getGroupId(),
@@ -367,6 +415,8 @@ public class InvitationService {
                 invitation.getStatus(),
                 invitation.getCreatedAt(),
                 invitation.getUpdatedAt(),
-                invitation.getExpiresAt());
+                invitation.getExpiresAt(),
+                groupName,
+                inviterName);
     }
 }

@@ -8,16 +8,14 @@ import { PageHeader } from '../../../shared/components/PageHeader';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
 import { groupsApi } from '../../groups/api/groupsApi';
 import type { GroupSummary } from '../../groups/types';
-import { mediaApi } from '../api/mediaApi';
+import { downloadFileFromPresignedUrl, mediaApi } from '../api/mediaApi';
 import { AlbumCard } from '../components/AlbumCard';
-import type { AlbumResponse, AlbumVisibility } from '../types/media';
+import { MediaGrid } from '../components/MediaGrid';
+import type { AlbumResponse, AlbumVisibility, MediaItemResponse } from '../types/media';
 import {
   MAX_ALBUM_DESCRIPTION_LENGTH,
   MAX_ALBUM_TITLE_LENGTH,
 } from '../utils/validation';
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface MediaAlbumsPageProps {
   initialGroupId?: string;
@@ -73,7 +71,6 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
   const auth = useContext(AuthContext);
   const authenticatedUserId = auth?.user?.id?.trim() ? auth.user.id : null;
   const groupSelectId = useId();
-  const groupInputId = useId();
   const titleInputId = useId();
   const descInputId = useId();
   const visibilityInputId = useId();
@@ -85,9 +82,7 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
   const [groupsLoadedFor, setGroupsLoadedFor] = useState<string | null>(null);
   const [groupsError, setGroupsError] = useState<string | null>(null);
 
-  const [groupInput, setGroupInput] = useState(resolvedInitialGroup);
   const [activeGroupId, setActiveGroupId] = useState(resolvedInitialGroup);
-  const [groupInputError, setGroupInputError] = useState<string | null>(null);
 
   const isLoadingGroups =
     Boolean(authenticatedUserId) && groupsLoadedFor !== authenticatedUserId;
@@ -147,6 +142,80 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
   const [isCreating, setIsCreating] = useState(false);
   const [deletingAlbumId, setDeletingAlbumId] = useState<string | null>(null);
 
+  const [viewMode, setViewMode] = useState<'albums' | 'all-media'>('albums');
+  const [groupMediaItems, setGroupMediaItems] = useState<MediaItemResponse[]>([]);
+  const [groupMediaPage, setGroupMediaPage] = useState(0);
+  const [groupMediaTotalPages, setGroupMediaTotalPages] = useState(0);
+  const [isLoadingGroupMedia, setIsLoadingGroupMedia] = useState(false);
+  const [groupMediaError, setGroupMediaError] = useState<{
+    title: string;
+    message: string;
+    tone: 'warning' | 'danger';
+  } | null>(null);
+  const [deletingMediaId, setDeletingMediaId] = useState<string | null>(null);
+  const [mediaPreview, setMediaPreview] = useState<{
+    item: MediaItemResponse;
+    url: string;
+  } | null>(null);
+
+  const fetchGroupMedia = useCallback(async (groupId: string, targetPage = 0) => {
+    if (!groupId) {
+      return;
+    }
+    setIsLoadingGroupMedia(true);
+    setGroupMediaError(null);
+    try {
+      const data = await mediaApi.listGroupMedia(groupId, { page: targetPage, size: 12 });
+      setGroupMediaItems(data.items);
+      setGroupMediaPage(data.page);
+      setGroupMediaTotalPages(data.totalPages);
+    } catch (error) {
+      setGroupMediaItems([]);
+      setGroupMediaError(presentAlbumsError(error, 'Unable to load group media items.'));
+    } finally {
+      setIsLoadingGroupMedia(false);
+    }
+  }, []);
+
+  async function handleViewGroupMediaItem(item: MediaItemResponse) {
+    setActionError(null);
+    try {
+      const download = await mediaApi.getDownloadUrl(item.id);
+      setMediaPreview({ item, url: download.downloadUrl });
+    } catch (error) {
+      setActionError(presentAlbumsError(error, 'Unable to load preview URL.'));
+    }
+  }
+
+  async function handleDownloadGroupMediaItem(item: MediaItemResponse) {
+    setActionError(null);
+    try {
+      const download = await mediaApi.getDownloadUrl(item.id);
+      await downloadFileFromPresignedUrl(download.downloadUrl, item.originalFilename);
+    } catch (error) {
+      setActionError(presentAlbumsError(error, 'Unable to download media file.'));
+    }
+  }
+
+  async function handleDeleteGroupMediaItem(item: MediaItemResponse) {
+    if (!window.confirm(`Delete "${item.originalFilename}"?`)) {
+      return;
+    }
+    setActionError(null);
+    setDeletingMediaId(item.id);
+    try {
+      await mediaApi.deleteMediaItem(item.id);
+      if (mediaPreview?.item.id === item.id) {
+        setMediaPreview(null);
+      }
+      await fetchGroupMedia(activeGroupId, groupMediaPage);
+    } catch (error) {
+      setActionError(presentAlbumsError(error, 'Unable to delete media item.'));
+    } finally {
+      setDeletingMediaId(null);
+    }
+  }
+
   const fetchAlbums = useCallback(async (groupId: string) => {
     if (!groupId) {
       return;
@@ -193,25 +262,6 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
       cancelled = true;
     };
   }, [activeGroupId]);
-
-  function handleSelectGroup(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = groupInput.trim();
-    if (!UUID_REGEX.test(trimmed)) {
-      setGroupInputError('Please enter a valid group UUID.');
-      return;
-    }
-    setGroupInputError(null);
-    setActionError(null);
-    if (trimmed === activeGroupId) {
-      void fetchAlbums(trimmed);
-      return;
-    }
-    setIsLoading(true);
-    setLoadError(null);
-    setActiveGroupId(trimmed);
-    setSearchParams({ groupId: trimmed });
-  }
 
   async function handleCreateAlbum(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -296,7 +346,7 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
           <StatusNotice title="Could not load groups" message={groupsError} tone="warning" />
         )}
 
-        <div className="cu-field" style={{ marginBottom: '0.75rem' }}>
+        <div className="cu-field" style={{ marginBottom: 0 }}>
           <label htmlFor={groupSelectId} className="cu-field-hint">
             Select Group
           </label>
@@ -310,13 +360,15 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
               if (!selectedId) {
                 return;
               }
-              setGroupInputError(null);
               setActionError(null);
-              setGroupInput(selectedId);
+              setMediaPreview(null);
               setIsLoading(true);
               setLoadError(null);
               setActiveGroupId(selectedId);
               setSearchParams({ groupId: selectedId });
+              if (viewMode === 'all-media') {
+                void fetchGroupMedia(selectedId, 0);
+              }
             }}
           >
             <option value="">
@@ -333,38 +385,6 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
             ))}
           </select>
         </div>
-
-        <form
-          onSubmit={handleSelectGroup}
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-end',
-            gap: '0.75rem',
-          }}
-        >
-          <div className="cu-field" style={{ flex: '1 1 280px', marginBottom: 0 }}>
-            <label htmlFor={groupInputId} className="cu-field-hint">
-              Group ID (UUID)
-            </label>
-            <input
-              id={groupInputId}
-              type="text"
-              className={groupInputError ? 'cu-input cu-input--error' : 'cu-input'}
-              value={groupInput}
-              onChange={(event) => setGroupInput(event.target.value)}
-              placeholder="Optional manual UUID lookup"
-            />
-          </div>
-          <button type="submit" className="cu-btn cu-btn--primary">
-            Load Albums
-          </button>
-        </form>
-        {groupInputError && (
-          <p className="cu-field-error" role="alert" style={{ marginTop: '0.5rem' }}>
-            {groupInputError}
-          </p>
-        )}
       </section>
 
       {actionError && (
@@ -452,11 +472,137 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
         </section>
       )}
 
-      {activeGroupId && isLoading && (
+      {activeGroupId && (
+        <div style={{ display: 'flex', gap: '0.5rem' }} role="tablist" aria-label="Media view mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'albums'}
+            className={viewMode === 'albums' ? 'cu-btn cu-btn--primary cu-btn--sm' : 'cu-btn cu-btn--sm'}
+            onClick={() => setViewMode('albums')}
+          >
+            Albums
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'all-media'}
+            className={viewMode === 'all-media' ? 'cu-btn cu-btn--primary cu-btn--sm' : 'cu-btn cu-btn--sm'}
+            onClick={() => {
+              setViewMode('all-media');
+              setMediaPreview(null);
+              void fetchGroupMedia(activeGroupId, 0);
+            }}
+          >
+            All Group Media
+          </button>
+        </div>
+      )}
+
+      {activeGroupId && viewMode === 'all-media' && (
+        <div className="cu-stack">
+          {isLoadingGroupMedia && (
+            <StatusNotice title="Loading media" message="Fetching all media items for this group..." />
+          )}
+
+          {!isLoadingGroupMedia && groupMediaError && (
+            <div className="cu-stack">
+              <StatusNotice
+                title={groupMediaError.title}
+                message={groupMediaError.message}
+                tone={groupMediaError.tone}
+              />
+              <div>
+                <button
+                  type="button"
+                  className="cu-btn cu-btn--sm"
+                  onClick={() => void fetchGroupMedia(activeGroupId, groupMediaPage)}
+                >
+                  Retry
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isLoadingGroupMedia && !groupMediaError && mediaPreview && (
+            <section className="cu-card" aria-label="Media preview">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '0.75rem',
+                }}
+              >
+                <strong>{mediaPreview.item.originalFilename}</strong>
+                <button
+                  type="button"
+                  className="cu-btn cu-btn--ghost cu-btn--sm"
+                  onClick={() => setMediaPreview(null)}
+                >
+                  Close Preview
+                </button>
+              </div>
+              <img
+                src={mediaPreview.url}
+                alt={mediaPreview.item.originalFilename}
+                style={{
+                  maxWidth: '100%',
+                  maxHeight: '420px',
+                  borderRadius: 'var(--cu-radius-md)',
+                  objectFit: 'contain',
+                }}
+              />
+            </section>
+          )}
+
+          {!isLoadingGroupMedia && !groupMediaError && (
+            <MediaGrid
+              items={groupMediaItems}
+              onView={(item) => void handleViewGroupMediaItem(item)}
+              onDownload={(item) => void handleDownloadGroupMediaItem(item)}
+              onDelete={(item) => void handleDeleteGroupMediaItem(item)}
+              deletingMediaId={deletingMediaId}
+            />
+          )}
+
+          {!isLoadingGroupMedia && !groupMediaError && groupMediaTotalPages > 1 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={groupMediaPage <= 0}
+                onClick={() => void fetchGroupMedia(activeGroupId, groupMediaPage - 1)}
+              >
+                Previous
+              </button>
+              <span className="cu-muted" style={{ fontSize: '0.875rem' }}>
+                Page {groupMediaPage + 1} of {groupMediaTotalPages}
+              </span>
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={groupMediaPage + 1 >= groupMediaTotalPages}
+                onClick={() => void fetchGroupMedia(activeGroupId, groupMediaPage + 1)}
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeGroupId && viewMode === 'albums' && isLoading && (
         <StatusNotice title="Loading albums" message="Fetching albums for this group..." />
       )}
 
-      {activeGroupId && !isLoading && loadError && (
+      {activeGroupId && viewMode === 'albums' && !isLoading && loadError && (
         <div className="cu-stack">
           <StatusNotice
             title={loadError.title}
@@ -475,7 +621,7 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
         </div>
       )}
 
-      {activeGroupId && !isLoading && !loadError && albums.length === 0 && (
+      {activeGroupId && viewMode === 'albums' && !isLoading && !loadError && albums.length === 0 && (
         <EmptyState
           icon={<ImageIcon size={22} />}
           title="No albums yet"
@@ -492,7 +638,7 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
         />
       )}
 
-      {activeGroupId && !isLoading && !loadError && albums.length > 0 && (
+      {activeGroupId && viewMode === 'albums' && !isLoading && !loadError && albums.length > 0 && (
         <div
           style={{
             display: 'grid',

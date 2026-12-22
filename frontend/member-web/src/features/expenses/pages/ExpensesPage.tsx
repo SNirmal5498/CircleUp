@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
 import { normalizeApiError } from '../../../shared/api/apiError';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { fetchUsersBatch, type UserSearchResult } from '../../profile/api/profileApi';
 import { expenseApi, mapGroupMembersToExpenseOptions } from '../api/expenseApi';
 import { DeleteExpenseDialog } from '../components/DeleteExpenseDialog';
 import { ExpenseDetailsModal } from '../components/ExpenseDetailsModal';
@@ -53,9 +54,7 @@ export function ExpensesPage({
   const effectiveCurrentUserId = (propCurrentUserId ?? user?.id ?? '').trim() || undefined;
 
   const [activeTab, setActiveTab] = useState<ExpenseWorkspaceTab>('expenses');
-  const [groupInput, setGroupInput] = useState(resolvedContextGroupId);
   const [submittedGroupId, setSubmittedGroupId] = useState('');
-  const [groupInputError, setGroupInputError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   // Read-only Group Service integration state (never invents groups or IDs)
@@ -72,9 +71,11 @@ export function ExpensesPage({
   const [groupDetailsState, setGroupDetailsState] = useState<{
     groupId: string;
     details: GroupDetailsRecord | null;
+    profilesById: Record<string, UserSearchResult>;
   }>({
     groupId: '',
     details: null,
+    profilesById: {},
   });
 
   const activeGroupId = isValidUuid(resolvedContextGroupId)
@@ -212,11 +213,24 @@ export function ExpensesPage({
 
     expenseApi
       .getGroupDetails(targetGroupId)
-      .then((groupDetails) => {
+      .then(async (groupDetails) => {
+        const memberIds = groupDetails.members.map((m) => m.userId);
+        let profilesById: Record<string, UserSearchResult> = {};
+        if (memberIds.length > 0) {
+          try {
+            const profiles = await fetchUsersBatch(memberIds);
+            profilesById = Object.fromEntries(
+              profiles.map((profile) => [profile.userId.toLowerCase(), profile]),
+            );
+          } catch {
+            // Best-effort profile enrichment: fall back to friendly "Member <shortId>" labels
+          }
+        }
         if (!cancelled) {
           setGroupDetailsState({
             groupId: targetGroupId,
             details: groupDetails,
+            profilesById,
           });
         }
       })
@@ -225,6 +239,7 @@ export function ExpensesPage({
           setGroupDetailsState({
             groupId: targetGroupId,
             details: null,
+            profilesById: {},
           });
         }
       });
@@ -423,7 +438,10 @@ export function ExpensesPage({
     propMembers !== undefined
       ? propMembers
       : resolvedGroupDetails
-        ? mapGroupMembersToExpenseOptions(resolvedGroupDetails.members)
+        ? mapGroupMembersToExpenseOptions(
+            resolvedGroupDetails.members,
+            groupDetailsState.profilesById,
+          )
         : undefined;
 
   const availableGroups =
@@ -483,35 +501,13 @@ export function ExpensesPage({
       settlementsState.loadKey !== activeSettlementLoadKey,
   );
 
-  const triggerReload = useCallback(() => {
+  function triggerReload() {
     setReloadNonce((n) => n + 1);
-  }, []);
-
-  function handleSelectGroupFromDropdown(nextGroupId: string) {
-    setGroupInput(nextGroupId);
-    setGroupInputError(null);
-    setFeedbackNotice(null);
-    setSubmittedGroupId(nextGroupId);
   }
 
-  function handleLoadGroupSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = groupInput.trim();
-    if (!trimmed) {
-      setGroupInputError('Enter a Group UUID to load expenses.');
-      return;
-    }
-    if (!isValidUuid(trimmed)) {
-      setGroupInputError('Group ID must be a valid UUID.');
-      return;
-    }
-    setGroupInputError(null);
+  function handleSelectGroupFromDropdown(nextGroupId: string) {
     setFeedbackNotice(null);
-    if (trimmed === activeGroupId) {
-      triggerReload();
-    } else {
-      setSubmittedGroupId(trimmed);
-    }
+    setSubmittedGroupId(nextGroupId);
   }
 
   function handleOpenCreate() {
@@ -556,18 +552,15 @@ export function ExpensesPage({
         if (updated.groupId === activeGroupId) {
           triggerReload();
         } else {
-          setGroupInput(updated.groupId);
           setSubmittedGroupId(updated.groupId);
         }
       } else {
         const created = await expenseApi.create(payload);
         setFormOpen(false);
         setFeedbackNotice(`Created expense "${created.description}".`);
-        setGroupInputError(null);
         if (created.groupId === activeGroupId) {
           triggerReload();
         } else {
-          setGroupInput(created.groupId);
           setSubmittedGroupId(created.groupId);
         }
       }
@@ -672,59 +665,53 @@ export function ExpensesPage({
       {!resolvedContextGroupId && (
         <section className="cu-card" aria-label="Group selection">
           <div className="cu-expenses-section-stack">
-            {availableGroups.length > 0 && (
-              <div className="cu-expenses-field">
-                <label className="cu-expenses-label" htmlFor="member-group-select">
-                  Select Group
-                </label>
-                <select
-                  id="member-group-select"
-                  className="cu-expenses-select"
-                  value={
-                    availableGroups.some((g) => g.groupId === activeGroupId)
-                      ? activeGroupId
-                      : ''
-                  }
-                  onChange={(e) => handleSelectGroupFromDropdown(e.target.value)}
-                >
-                  <option value="">Choose one of your groups...</option>
-                  {availableGroups.map((group) => (
-                    <option key={group.groupId} value={group.groupId}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {groupsState.memberUserId === effectiveCurrentUserId && groupsState.error && (
+              <StatusNotice
+                title="Could not load groups"
+                message={groupsState.error}
+                tone="warning"
+              />
             )}
 
-            <form className="cu-expenses-toolbar" onSubmit={handleLoadGroupSubmit} noValidate>
-              <div className="cu-expenses-field cu-expenses-field--grow">
-                <label className="cu-expenses-label" htmlFor="active-group-id-input">
-                  Group ID (UUID)
-                </label>
-                <input
-                  id="active-group-id-input"
-                  type="text"
-                  className={`cu-expenses-input cu-mono${groupInputError ? ' cu-expenses-input--error' : ''}`}
-                  value={groupInput}
-                  onChange={(e) => {
-                    setGroupInput(e.target.value);
-                    if (groupInputError) {
-                      setGroupInputError(null);
-                    }
-                  }}
-                  placeholder="Enter Group UUID to load expenses"
-                />
-                {groupInputError && (
-                  <p className="cu-expenses-error-text" role="alert">
-                    {groupInputError}
-                  </p>
-                )}
-              </div>
-              <button type="submit" className="cu-btn cu-btn--primary">
-                Load Group Expenses
-              </button>
-            </form>
+            <div className="cu-expenses-field">
+              <label className="cu-expenses-label" htmlFor="member-group-select">
+                Select Group
+              </label>
+              <select
+                id="member-group-select"
+                className="cu-expenses-select"
+                value={
+                  availableGroups.some((g) => g.groupId === activeGroupId)
+                    ? activeGroupId
+                    : ''
+                }
+                disabled={
+                  Boolean(effectiveCurrentUserId) &&
+                  (groupsState.memberUserId !== effectiveCurrentUserId ||
+                    availableGroups.length === 0)
+                }
+                onChange={(e) => {
+                  const selectedId = e.target.value;
+                  if (selectedId) {
+                    handleSelectGroupFromDropdown(selectedId);
+                  }
+                }}
+              >
+                <option value="">
+                  {effectiveCurrentUserId &&
+                  groupsState.memberUserId !== effectiveCurrentUserId
+                    ? 'Loading your groups...'
+                    : availableGroups.length === 0
+                      ? 'No groups available — create one in Groups'
+                      : 'Choose one of your groups...'}
+                </option>
+                {availableGroups.map((group) => (
+                  <option key={group.groupId} value={group.groupId}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </section>
       )}
@@ -824,7 +811,9 @@ export function ExpensesPage({
       <ExpenseFormModal
         isOpen={formOpen}
         mode={formMode}
-        initialGroupId={activeGroupId || groupInput.trim()}
+        initialGroupId={activeGroupId}
+        groupName={resolvedGroupDetails?.name}
+        groups={availableGroups}
         currentUserId={effectiveCurrentUserId}
         members={effectiveMembers}
         initialExpense={editingExpense}
@@ -832,6 +821,7 @@ export function ExpensesPage({
         loadError={editLoadError}
         submitError={formSubmitError}
         isSubmitting={isSubmittingForm}
+        onGroupChange={handleSelectGroupFromDropdown}
         onClose={() => {
           if (!isSubmittingForm) {
             setFormOpen(false);
@@ -869,6 +859,7 @@ export function ExpensesPage({
       <RecordSettlementModal
         isOpen={settlementModalOpen}
         groupId={activeGroupId}
+        groupName={resolvedGroupDetails?.name}
         initialTransfer={settlementInitialTransfer}
         balances={balancesSummary?.balances ?? []}
         members={effectiveMembers}

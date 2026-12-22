@@ -1,0 +1,1203 @@
+/* ============================================================================
+   CircleUp 60-30-10 Design System — Neutral / Deep Teal / Amber
+   Supports Light, Dark, and System themes via [data-theme="light" | "dark"].
+   ============================================================================ */
+
+:root,
+:root[data-theme='light'] {
+  --cu-font-display: 'Bricolage Grotesque', 'Figtree', system-ui, sans-serif;
+  --cu-font-sans: 'Figtree', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* 60% Neutral / 30% Deep Teal / 10% Amber */
+  --cu-color-bg: #F6F8F7;
+  --cu-color-surface: #FFFFFF;
+  --cu-color-surface-muted: #EEF2F1;
+  --cu-color-surface-hover: #EBF0EE;
+  --cu-teal: #0F3D3E;
+  --cu-teal-hover: #154E4F;
+  --cu-teal-soft: #E5EFEF;
+  --cu-amber: #F2A93B;
+  --cu-amber-hover: #E0982B;
+  --cu-amber-soft: #FDF3E1;
+  --cu-on-amber: #14201F;
+
+  /* Typography & borders */
+  --cu-color-text: #14201F;
+  --cu-color-text-muted: #566664;
+  --cu-color-text-subtle: #6E807D;
+  --cu-color-border: #E1E8E6;
+  --cu-color-border-strong: #C9D5D2;
+
+  /* Semantic money & status ONLY (not large filled blocks) */
+  --cu-money-positive: #157A52;
+  --cu-money-negative: #C0392B;
+  --cu-color-success: #157A52;
+  --cu-color-success-soft: rgba(21, 122, 82, 0.09);
+  --cu-color-warning: #B7791F;
+  --cu-color-warning-soft: rgba(242, 169, 59, 0.14);
+  --cu-color-danger: #C0392B;
+  --cu-color-danger-soft: rgba(192, 57, 43, 0.09);
+  --cu-color-danger-ring: rgba(192, 57, 43, 0.22);
+
+  /* Primary mapped to amber with dark ink text */
+  --cu-color-primary: var(--cu-amber);
+  --cu-color-primary-hover: var(--cu-amber-hover);
+  --cu-color-primary-soft: var(--cu-amber-soft);
+  --cu-color-primary-ring: rgba(242, 169, 59, 0.32);
+
+  /* Legacy aliases neutralised (zero purple/plum/coral anywhere) */
+  --cu-plum: var(--cu-teal);
+  --cu-plum-light: #174B4C;
+  --cu-plum-soft: #1E5859;
+  --cu-violet: var(--cu-amber);
+  --cu-violet-hover: var(--cu-amber-hover);
+  --cu-coral: var(--cu-money-negative);
+  --cu-coral-soft: var(--cu-color-danger-soft);
+  --cu-sunflower: var(--cu-amber);
+  --cu-sunflower-soft: var(--cu-amber-soft);
+  --cu-mint: var(--cu-money-positive);
+  --cu-mint-soft: var(--cu-color-success-soft);
+
+  /* Spacing scale: 4, 8, 12, 16, 24, 32 */
+  --cu-space-1: 4px;
+  --cu-space-2: 8px;
+  --cu-space-3: 12px;
+  --cu-space-4: 16px;
+  --cu-space-5: 24px;
+  --cu-space-6: 24px;
+  --cu-space-8: 32px;
+
+  /* Radii: 12px cards, 8px buttons/inputs */
+  --cu-radius-xs: 6px;
+  --cu-radius-sm: 8px;
+  --cu-radius-md: 8px;
+  --cu-radius-lg: 12px;
+  --cu-radius-xl: 12px;
+  --cu-radius-full: 9999px;
+
+  /* Very soft shadows */
+  --cu-shadow-xs: 0 1px 2px rgba(20, 32, 31, 0.04);
+  --cu-shadow-sm: 0 2px 8px rgba(20, 32, 31, 0.05);
+  --cu-shadow-md: 0 6px 18px rgba(20, 32, 31, 0.07);
+  --cu-shadow-lg: 0 12px 32px rgba(20, 32, 31, 0.10);
+
+  --cu-sidebar-bg: #0F3D3E;
+  --cu-sidebar-hover: #174D4E;
+  --cu-sidebar-text: #D7E5E3;
+  --cu-sidebar-muted: #93B0AC;
+  --cu-sidebar-width: 248px;
+  --cu-topbar-height: 60px;
+  --cu-transition: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-theme='dark'] {
+  --cu-color-bg: #0E1415;
+  --cu-color-surface: #172123;
+  --cu-color-surface-muted: #1E2B2E;
+  --cu-color-surface-hover: #213033;
+  --cu-teal: #173B3B;
+  --cu-teal-hover: #1F4E4E;
+  --cu-teal-soft: #1B3335;
+  --cu-amber: #F5B553;
+  --cu-amber-hover: #F7C26E;
+  --cu-amber-soft: rgba(245, 181, 83, 0.16);
+  --cu-on-amber: #14201F;
+
+  --cu-color-text: #E8EFEE;
+  --cu-color-text-muted: #9DB0AD;
+  --cu-color-text-subtle: #7B918E;
+  --cu-color-border: #263436;
+  --cu-color-border-strong: #34474A;
+
+  --cu-money-positive: #4CC38A;
+  --cu-money-negative: #F2837C;
+  --cu-color-success: #4CC38A;
+  --cu-color-success-soft: rgba(76, 195, 138, 0.12);
+  --cu-color-warning: #F5B553;
+  --cu-color-warning-soft: rgba(245, 181, 83, 0.14);
+  --cu-color-danger: #F2837C;
+  --cu-color-danger-soft: rgba(242, 131, 124, 0.12);
+  --cu-color-danger-ring: rgba(242, 131, 124, 0.25);
+
+  --cu-color-primary: var(--cu-amber);
+  --cu-color-primary-hover: var(--cu-amber-hover);
+  --cu-color-primary-soft: var(--cu-amber-soft);
+  --cu-color-primary-ring: rgba(245, 181, 83, 0.34);
+
+  --cu-sidebar-bg: #112A2B;
+  --cu-sidebar-hover: #173B3B;
+  --cu-sidebar-text: #D7E5E3;
+  --cu-sidebar-muted: #8FA8A4;
+
+  --cu-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --cu-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+  --cu-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.38);
+  --cu-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+/* Base surfaces & typography */
+html,
+body {
+  background-color: var(--cu-color-bg);
+  color: var(--cu-color-text);
+  font-family: var(--cu-font-sans);
+}
+
+h1, h2, h3, h4, .cu-brand, .cu-page-title, .cu-section-title, .cu-panel-title {
+  font-family: var(--cu-font-display);
+  color: var(--cu-color-text);
+  letter-spacing: -0.02em;
+}
+
+a {
+  color: inherit;
+}
+
+.cu-content a:not(.cu-btn):not(.cu-home-group-card):not(.cu-home-photo-tile):not(.cu-user-menu-item):not(.cu-brand) {
+  color: #0F3D3E;
+}
+
+:root[data-theme='dark'] .cu-content a:not(.cu-btn):not(.cu-home-group-card):not(.cu-home-photo-tile):not(.cu-user-menu-item):not(.cu-brand) {
+  color: #F5B553;
+}
+
+.cu-auth-footer a {
+  color: #0F3D3E;
+  font-weight: 600;
+}
+
+:root[data-theme='dark'] .cu-auth-footer a {
+  color: #F5B553;
+}
+
+:focus-visible {
+  outline: 2px solid var(--cu-amber);
+  outline-offset: 2px;
+}
+
+/* Cards, buttons, inputs — consistent 12px / 8px radii & thin borders */
+.cu-card {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+  box-shadow: var(--cu-shadow-xs);
+  color: var(--cu-color-text);
+}
+
+.cu-btn {
+  border-radius: var(--cu-radius-sm);
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  font-weight: 600;
+  transition: background-color var(--cu-transition), border-color var(--cu-transition), transform var(--cu-transition);
+}
+
+.cu-btn:hover:not(:disabled) {
+  background-color: var(--cu-color-surface-hover);
+  border-color: var(--cu-color-border-strong);
+  color: var(--cu-color-text);
+  text-decoration: none;
+}
+
+a.cu-btn--primary,
+a.cu-btn--primary:hover,
+a.cu-btn--primary:focus-visible,
+a.cu-btn--primary:visited,
+a.cu-btn--primary span,
+a.cu-btn--primary svg,
+.cu-btn--primary,
+.cu-btn--primary:hover:not(:disabled),
+.cu-btn--primary:focus-visible,
+.cu-btn--primary span,
+.cu-btn--primary svg,
+button.cu-btn--primary,
+button.cu-btn--primary span,
+button.cu-btn--primary svg {
+  background-color: var(--cu-amber);
+  border-color: var(--cu-amber);
+  color: #14201F !important;
+}
+
+.cu-btn--primary span,
+.cu-btn--primary svg,
+a.cu-btn--primary span,
+a.cu-btn--primary svg {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.cu-btn--primary:hover:not(:disabled),
+a.cu-btn--primary:hover {
+  background-color: var(--cu-amber-hover);
+  border-color: var(--cu-amber-hover);
+  color: #14201F !important;
+  text-decoration: none;
+}
+
+a.cu-btn,
+a.cu-btn:visited {
+  color: var(--cu-color-text);
+}
+
+a.cu-btn:hover {
+  color: var(--cu-color-text);
+  text-decoration: none;
+}
+
+a.cu-btn--ghost,
+a.cu-btn--ghost:visited {
+  color: var(--cu-color-text-muted);
+}
+
+.cu-btn--ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--cu-color-text-muted);
+}
+
+.cu-btn--ghost:hover:not(:disabled) {
+  background-color: var(--cu-color-surface-hover);
+  border-color: transparent;
+  color: var(--cu-color-text);
+}
+
+/* Unified shared input system across ALL forms (Profile, Change Password, Groups, Expenses, Media) */
+.cu-input,
+.cu-textarea,
+.cu-select,
+.cu-expenses-input,
+.cu-expenses-select,
+select.cu-input,
+textarea.cu-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: 8px;
+  color: var(--cu-color-text);
+  font-family: var(--cu-font-sans);
+  font-size: 0.95rem;
+  line-height: 1.4;
+  transition: border-color var(--cu-transition), box-shadow var(--cu-transition);
+}
+
+.cu-textarea,
+textarea.cu-input {
+  height: 112px;
+  min-height: 112px;
+  padding: 12px 14px;
+  resize: vertical;
+}
+
+.cu-input:focus,
+.cu-textarea:focus,
+.cu-select:focus,
+.cu-expenses-input:focus,
+.cu-expenses-select:focus {
+  outline: none;
+  border-color: var(--cu-amber);
+  box-shadow: 0 0 0 3px var(--cu-color-primary-ring);
+}
+
+.cu-input:disabled,
+.cu-input[readonly] {
+  background-color: var(--cu-color-surface-muted);
+  color: var(--cu-color-text-muted);
+  cursor: not-allowed;
+}
+
+/* Edit Profile card layout */
+.cu-edit-profile-card {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 32px;
+}
+
+.cu-edit-profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.cu-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cu-edit-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--cu-color-text);
+}
+
+.cu-edit-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cu-edit-counter {
+  margin: 0 0 0 auto;
+  font-size: 0.75rem;
+  color: var(--cu-color-text-muted);
+  text-align: right;
+}
+
+.cu-readonly-email-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cu-readonly-email-icon {
+  position: absolute;
+  left: 14px;
+  color: var(--cu-color-text-muted);
+  display: inline-flex;
+  pointer-events: none;
+}
+
+.cu-readonly-email-wrap .cu-input {
+  padding-left: 38px;
+}
+
+.cu-avatar-input-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.cu-avatar-preview-64 {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cu-amber);
+  color: #14201F;
+  font-family: var(--cu-font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  border: 2px solid var(--cu-color-border);
+}
+
+.cu-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+@media (max-width: 600px) {
+  .cu-edit-profile-card {
+    padding: 24px 16px;
+  }
+
+  .cu-edit-actions {
+    flex-direction: column-reverse;
+  }
+
+  .cu-edit-actions .cu-btn {
+    width: 100%;
+    height: 44px;
+  }
+}
+
+/* Badges */
+.cu-badge {
+  border-radius: var(--cu-radius-full);
+  background-color: var(--cu-color-surface-muted);
+  color: var(--cu-color-text-muted);
+  border: 1px solid var(--cu-color-border);
+  font-weight: 600;
+}
+
+.cu-badge--primary,
+.cu-badge--amber,
+.cu-badge--sunflower {
+  background-color: var(--cu-amber-soft);
+  color: var(--cu-color-text);
+  border-color: rgba(242, 169, 59, 0.35);
+}
+
+.cu-badge--success,
+.cu-badge--mint {
+  background-color: var(--cu-color-success-soft);
+  color: var(--cu-money-positive);
+  border-color: rgba(21, 122, 82, 0.25);
+}
+
+.cu-badge--warning {
+  background-color: var(--cu-color-warning-soft);
+  color: var(--cu-color-text);
+  border-color: rgba(242, 169, 59, 0.35);
+}
+
+.cu-badge--coral,
+.cu-badge--danger {
+  background-color: var(--cu-color-danger-soft);
+  color: var(--cu-money-negative);
+  border-color: rgba(192, 57, 43, 0.25);
+}
+
+/* Notices & compact toast */
+.cu-notice {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-sm);
+  color: var(--cu-color-text);
+}
+
+.cu-notice--success {
+  background-color: var(--cu-color-success-soft);
+  border-color: rgba(21, 122, 82, 0.25);
+  color: var(--cu-color-text);
+}
+
+.cu-notice--warning {
+  background-color: var(--cu-color-warning-soft);
+  border-color: rgba(242, 169, 59, 0.4);
+  color: var(--cu-color-text);
+}
+
+.cu-notice--danger {
+  background-color: var(--cu-color-danger-soft);
+  border-color: rgba(192, 57, 43, 0.28);
+  color: var(--cu-color-text);
+}
+
+.cu-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1200;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: var(--cu-radius-sm);
+  background-color: var(--cu-teal);
+  color: #FFFFFF;
+  font-size: 0.875rem;
+  font-weight: 600;
+  box-shadow: var(--cu-shadow-md);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme='dark'] .cu-toast {
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  border-color: var(--cu-color-border-strong);
+}
+
+/* Fixed full-height deep teal sidebar (BUG FIX: never ends partway down on scroll) */
+.cu-shell {
+  min-height: 100vh;
+  background-color: var(--cu-color-bg);
+}
+
+.cu-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  height: 100vh;
+  width: var(--cu-sidebar-width);
+  background-color: var(--cu-sidebar-bg);
+  color: var(--cu-sidebar-text);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  z-index: 40;
+}
+
+.cu-main {
+  margin-left: var(--cu-sidebar-width);
+  min-width: 0;
+  flex: 1;
+  background-color: var(--cu-color-bg);
+}
+
+.cu-sidebar .cu-brand-mark {
+  background-color: var(--cu-amber);
+  color: var(--cu-on-amber);
+  box-shadow: none;
+}
+
+.cu-sidebar .cu-nav-section {
+  color: var(--cu-sidebar-muted);
+}
+
+.cu-sidebar a.cu-nav-link,
+.cu-sidebar a.cu-nav-link:visited,
+.cu-sidebar .cu-nav-link {
+  color: #E8EFEE;
+  border-radius: var(--cu-radius-sm);
+}
+
+.cu-sidebar a.cu-nav-link:hover,
+.cu-sidebar .cu-nav-link:hover {
+  background-color: var(--cu-sidebar-hover);
+  color: #FFFFFF;
+  text-decoration: none;
+}
+
+.cu-sidebar a.cu-nav-link.cu-nav-link--active,
+.cu-sidebar a.cu-nav-link.cu-nav-link--active:hover,
+.cu-sidebar a.cu-nav-link.cu-nav-link--active:focus-visible,
+.cu-sidebar a.cu-nav-link.cu-nav-link--active:visited,
+.cu-sidebar .cu-nav-link--active,
+.cu-sidebar .cu-nav-link--active svg {
+  background-color: var(--cu-amber);
+  color: #14201F;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.cu-sidebar a.cu-nav-link.cu-nav-link--active:hover,
+.cu-sidebar .cu-nav-link--active:hover {
+  background-color: var(--cu-amber-hover);
+  color: #14201F;
+}
+
+.cu-bottom-nav a.cu-bottom-nav-link,
+.cu-bottom-nav a.cu-bottom-nav-link:visited {
+  color: #E8EFEE;
+}
+
+.cu-bottom-nav a.cu-bottom-nav-link.cu-bottom-nav-link--active,
+.cu-bottom-nav a.cu-bottom-nav-link.cu-bottom-nav-link--active:hover,
+.cu-bottom-nav a.cu-bottom-nav-link.cu-bottom-nav-link--active:focus-visible,
+.cu-bottom-nav a.cu-bottom-nav-link.cu-bottom-nav-link--active svg {
+  background-color: var(--cu-amber);
+  color: #14201F;
+}
+
+.cu-sidebar .cu-nav-item--soon {
+  color: var(--cu-sidebar-muted);
+}
+
+.cu-sidebar .cu-user-pill,
+.cu-sidebar .cu-user-pill--link {
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #FFFFFF;
+}
+
+.cu-sidebar .cu-user-pill--link:hover {
+  background-color: var(--cu-sidebar-hover);
+}
+
+/* BUG FIX: force crisp light email text on dark teal sidebar user card */
+.cu-sidebar .cu-user-email {
+  color: #FFFFFF !important;
+  font-weight: 600;
+}
+
+.cu-sidebar .cu-user-role {
+  color: #B6CBC8 !important;
+}
+
+.cu-sidebar .cu-user-avatar {
+  background: var(--cu-amber);
+  color: var(--cu-on-amber);
+  font-weight: 700;
+}
+
+/* Top bar & Theme Switcher */
+.cu-topbar {
+  background-color: var(--cu-color-surface);
+  border-bottom: 1px solid var(--cu-color-border);
+  height: var(--cu-topbar-height);
+}
+
+.cu-breadcrumb-root {
+  color: var(--cu-color-text-muted);
+}
+
+.cu-breadcrumb-current {
+  color: var(--cu-color-text);
+  font-weight: 600;
+}
+
+.cu-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--cu-radius-sm);
+  background-color: var(--cu-color-surface-muted);
+  border: 1px solid var(--cu-color-border);
+  gap: 2px;
+}
+
+.cu-theme-switch-btn {
+  border: none;
+  background: transparent;
+  color: var(--cu-color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color var(--cu-transition), color var(--cu-transition);
+}
+
+.cu-theme-switch-btn:hover {
+  color: var(--cu-color-text);
+}
+
+.cu-theme-switch-btn--active {
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  box-shadow: var(--cu-shadow-xs);
+}
+
+/* Topbar user menu dropdown (single Sign Out location) */
+.cu-user-menu {
+  position: relative;
+}
+
+.cu-user-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 4px;
+  border-radius: var(--cu-radius-full);
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--cu-transition), border-color var(--cu-transition);
+}
+
+.cu-user-menu-trigger:hover {
+  background-color: var(--cu-color-surface-hover);
+  border-color: var(--cu-color-border-strong);
+}
+
+.cu-user-menu-trigger .cu-user-avatar {
+  background-color: var(--cu-teal);
+  color: #FFFFFF;
+}
+
+:root[data-theme='dark'] .cu-user-menu-trigger .cu-user-avatar {
+  background-color: var(--cu-amber);
+  color: var(--cu-on-amber);
+}
+
+.cu-user-menu-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 220px;
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+  box-shadow: var(--cu-shadow-md);
+  padding: 8px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cu-user-menu-header {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--cu-color-border);
+  margin-bottom: 4px;
+}
+
+.cu-user-menu-email {
+  display: block;
+  font-size: 0.825rem;
+  font-weight: 600;
+  color: var(--cu-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--cu-radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--cu-color-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color var(--cu-transition);
+}
+
+.cu-user-menu-item:hover {
+  background-color: var(--cu-color-surface-hover);
+  text-decoration: none;
+}
+
+.cu-user-menu-item--danger {
+  color: var(--cu-money-negative);
+}
+
+/* Home page — calm, neutral 60-30-10 surfaces */
+.cu-home-hero {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+  box-shadow: var(--cu-shadow-xs);
+}
+
+.cu-home-hero-title {
+  color: var(--cu-color-text);
+}
+
+.cu-home-group-card {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+  box-shadow: var(--cu-shadow-xs);
+}
+
+.cu-home-group-cover {
+  height: 64px;
+  background: var(--cu-teal) !important;
+}
+
+.cu-home-group-name {
+  color: var(--cu-color-text);
+}
+
+.cu-avatar-chip {
+  background-color: var(--cu-amber-soft) !important;
+  color: var(--cu-on-amber) !important;
+  border: 2px solid var(--cu-color-surface);
+}
+
+.cu-avatar-chip--more {
+  background-color: var(--cu-teal) !important;
+  color: #FFFFFF !important;
+}
+
+.cu-home-balance-card {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+  box-shadow: var(--cu-shadow-xs);
+}
+
+.cu-home-balance-card--owed {
+  background-color: var(--cu-color-surface);
+  border-left: 4px solid var(--cu-money-positive);
+}
+
+.cu-home-balance-card--owed .cu-home-balance-value {
+  color: var(--cu-money-positive);
+}
+
+.cu-home-balance-card--owe {
+  background-color: var(--cu-color-surface);
+  border-left: 4px solid var(--cu-money-negative);
+}
+
+.cu-home-balance-card--owe .cu-home-balance-value {
+  color: var(--cu-money-negative);
+}
+
+.cu-home-balance-label {
+  color: var(--cu-color-text-muted);
+}
+
+.cu-home-invite-row {
+  background-color: var(--cu-color-surface-muted);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-sm);
+}
+
+.cu-home-invite-title {
+  color: var(--cu-color-text);
+}
+
+.cu-empty-state {
+  padding: 20px 16px;
+}
+
+/* Loading skeletons in both light and dark */
+.cu-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--cu-color-surface-muted) 25%,
+    var(--cu-color-surface-hover) 50%,
+    var(--cu-color-surface-muted) 75%
+  );
+  background-size: 200% 100%;
+}
+
+/* Centered single-card Login & Signup */
+.cu-auth-page {
+  min-height: 100dvh;
+  background-color: var(--cu-color-bg);
+  padding: 64px 16px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow-y: auto;
+}
+
+.cu-auth-theme-icon-btn {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--cu-shadow-xs);
+  transition: background-color var(--cu-transition), border-color var(--cu-transition);
+}
+
+.cu-auth-theme-icon-btn:hover {
+  background-color: var(--cu-color-surface-hover);
+  border-color: var(--cu-color-border-strong);
+}
+
+.cu-auth-card {
+  width: 100%;
+  max-width: 420px;
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: 16px;
+  box-shadow: var(--cu-shadow-sm);
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.cu-auth-card-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--cu-color-text);
+  font-family: var(--cu-font-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+  text-decoration: none;
+  align-self: flex-start;
+}
+
+.cu-auth-card-logo:hover {
+  color: var(--cu-color-text);
+  text-decoration: none;
+}
+
+.cu-auth-card-logo .cu-brand-mark {
+  background-color: var(--cu-teal);
+  color: var(--cu-amber);
+  box-shadow: none;
+}
+
+.cu-auth-card .cu-auth-header {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cu-auth-card .cu-auth-title {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.cu-auth-card .cu-auth-subtitle {
+  margin: 0;
+  color: var(--cu-color-text-muted);
+  font-size: 0.925rem;
+}
+
+.cu-auth-card .cu-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+}
+
+.cu-auth-card .cu-field {
+  margin: 0;
+}
+
+.cu-auth-card .cu-input {
+  height: 48px;
+  font-size: 0.95rem;
+  border-radius: 8px;
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+}
+
+.cu-auth-card .cu-input:-webkit-autofill,
+.cu-auth-card .cu-input:-webkit-autofill:hover,
+.cu-auth-card .cu-input:-webkit-autofill:focus,
+.cu-auth-card .cu-input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px var(--cu-color-surface) inset !important;
+  -webkit-text-fill-color: var(--cu-color-text) !important;
+  caret-color: var(--cu-color-text);
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+.cu-auth-card .cu-btn--lg {
+  height: 48px;
+  font-size: 0.95rem;
+}
+
+.cu-auth-card .cu-auth-footer {
+  margin: 0;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--cu-color-text-muted);
+}
+
+@media (max-width: 480px) {
+  .cu-auth-page {
+    justify-content: flex-start;
+    padding: 64px 16px 32px;
+  }
+
+  .cu-auth-card {
+    padding: 24px 20px;
+  }
+}
+
+.cu-strength-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--cu-color-text-muted);
+}
+
+.cu-strength-bars {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+}
+
+.cu-strength-bar {
+  height: 4px;
+  flex: 1;
+  border-radius: 2px;
+  background-color: var(--cu-color-border);
+}
+
+.cu-strength-bar--weak { background-color: var(--cu-money-negative); }
+.cu-strength-bar--fair { background-color: var(--cu-amber); }
+.cu-strength-bar--strong { background-color: var(--cu-money-positive); }
+
+/* Mobile: fixed sidebar becomes drawer, full-width main, bottom nav, auth form only */
+@media (max-width: 768px) {
+  .cu-sidebar {
+    transform: translateX(-100%);
+    transition: transform var(--cu-transition);
+  }
+
+  .cu-sidebar--open {
+    transform: translateX(0);
+  }
+
+  .cu-main {
+    margin-left: 0;
+  }
+
+  .cu-bottom-nav {
+    background-color: var(--cu-sidebar-bg);
+  }
+
+  .cu-bottom-nav-link--active {
+    background-color: var(--cu-amber);
+    color: var(--cu-on-amber);
+  }
+
+  .cu-auth-split-v2 {
+    grid-template-columns: 1fr;
+  }
+
+  .cu-auth-teal-panel {
+    display: none;
+  }
+
+  .cu-auth-mobile-logo {
+    display: inline-flex;
+  }
+
+  .cu-auth-theme-top {
+    position: static;
+    align-self: flex-end;
+    margin-bottom: 16px;
+  }
+
+  .cu-auth-form-side {
+    justify-content: flex-start;
+    padding: 24px 16px 32px;
+  }
+}
+
+/* Expenses & modals dark-theme friendliness */
+.cu-expenses-modal-backdrop {
+  background-color: rgba(14, 20, 21, 0.56);
+}
+
+.cu-expenses-modal {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+  color: var(--cu-color-text);
+}
+
+.cu-expenses-table th {
+  background-color: var(--cu-color-surface-muted);
+  color: var(--cu-color-text-muted);
+  border-bottom: 1px solid var(--cu-color-border);
+}
+
+.cu-expenses-table td {
+  border-bottom: 1px solid var(--cu-color-border);
+  color: var(--cu-color-text);
+}
+
+.cu-expenses-stat-card {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+}
+
+.cu-expenses-split-tab {
+  border-radius: var(--cu-radius-sm);
+  border-color: var(--cu-color-border);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+}
+
+.cu-expenses-split-tab--active {
+  background-color: var(--cu-amber-soft);
+  border-color: var(--cu-amber);
+  color: var(--cu-color-text);
+}
+
+/* Avatar Upload / Use URL picker in Edit Profile */
+.cu-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cu-avatar-picker {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.cu-avatar-picker-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cu-avatar-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background-color: var(--cu-color-surface-muted);
+  border: 1px solid var(--cu-color-border);
+}
+
+.cu-avatar-tab {
+  border: none;
+  background: transparent;
+  color: var(--cu-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color var(--cu-transition), color var(--cu-transition);
+}
+
+.cu-avatar-tab--active {
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  box-shadow: var(--cu-shadow-xs);
+}
+
+.cu-avatar-dropzone {
+  border: 1.5px dashed var(--cu-color-border-strong);
+  border-radius: 8px;
+  padding: 16px;
+  background-color: var(--cu-color-surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color var(--cu-transition), background-color var(--cu-transition);
+}
+
+.cu-avatar-dropzone--active {
+  border-color: var(--cu-amber);
+  background-color: var(--cu-amber-soft);
+}
+
+.cu-avatar-dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cu-upload-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--cu-color-border);
+  overflow: hidden;
+}
+
+.cu-upload-progress-bar {
+  height: 100%;
+  background-color: var(--cu-amber);
+  transition: width 160ms ease;
+}
+
+@media (max-width: 520px) {
+  .cu-avatar-picker {
+    flex-direction: column;
+  }
+}

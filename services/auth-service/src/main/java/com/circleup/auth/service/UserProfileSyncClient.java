@@ -38,6 +38,10 @@ public class UserProfileSyncClient {
 	}
 
 	public void syncAfterRegistration(UUID userId, String email, String accessToken) {
+		syncAfterRegistration(userId, email, null, accessToken);
+	}
+
+	public void syncAfterRegistration(UUID userId, String email, String requestedFullName, String accessToken) {
 		if (!properties.isSyncEnabled()
 				|| userId == null
 				|| email == null
@@ -46,7 +50,9 @@ public class UserProfileSyncClient {
 				|| accessToken.isBlank()) {
 			return;
 		}
-		String fullName = deriveDisplayName(email);
+		String fullName = requestedFullName != null && !requestedFullName.isBlank()
+				? requestedFullName.trim()
+				: deriveDisplayName(email);
 		try {
 			restClient.post()
 					.uri("/api/users")

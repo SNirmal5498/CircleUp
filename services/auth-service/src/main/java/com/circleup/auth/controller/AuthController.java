@@ -147,6 +147,7 @@ public class AuthController {
 			userProfileSyncClient.syncAfterRegistration(
 					response.user().id(),
 					response.user().email(),
+					request.fullName(),
 					response.accessToken()
 			);
 		}
@@ -552,6 +553,12 @@ public class AuthController {
 		List<String> roles = authentication.getAuthorities().stream()
 				.map(GrantedAuthority::getAuthority)
 				.toList();
-		return ResponseEntity.ok(new CurrentUserResponse(authentication.getName(), roles));
+		Boolean emailVerified = null;
+		try {
+			emailVerified = authService.isEmailVerified(UUID.fromString(authentication.getName()));
+		} catch (IllegalArgumentException ignored) {
+			// Keep emailVerified null when principal name is not a UUID
+		}
+		return ResponseEntity.ok(new CurrentUserResponse(authentication.getName(), roles, emailVerified));
 	}
 }

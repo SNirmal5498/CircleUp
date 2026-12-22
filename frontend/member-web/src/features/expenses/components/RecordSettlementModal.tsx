@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { formatMemberFallbackLabel } from '../api/expenseApi';
 import type {
   CreateSettlementRequest,
   DebtTransferResponse,
@@ -21,6 +22,7 @@ import {
 interface RecordSettlementModalProps {
   isOpen: boolean;
   groupId: string;
+  groupName?: string;
   initialTransfer: DebtTransferResponse | null;
   balances: readonly ParticipantBalanceResponse[];
   members?: readonly ExpenseMemberOption[];
@@ -66,6 +68,7 @@ function computeMaxSettleablePaise(
 
 interface SettlementFormBodyProps {
   groupId: string;
+  groupName?: string;
   initialTransfer: DebtTransferResponse | null;
   balances: readonly ParticipantBalanceResponse[];
   members?: readonly ExpenseMemberOption[];
@@ -77,6 +80,7 @@ interface SettlementFormBodyProps {
 
 function SettlementFormBody({
   groupId,
+  groupName,
   initialTransfer,
   balances,
   members,
@@ -124,7 +128,7 @@ function SettlementFormBody({
     const bal = balances.find(
       (item) => item.userId.toLowerCase() === userId.toLowerCase(),
     );
-    const base = member?.label || member?.email || userId;
+    const base = member?.label || member?.email || formatMemberFallbackLabel(userId);
     if (!bal) {
       return base;
     }
@@ -176,13 +180,13 @@ function SettlementFormBody({
       <div className="cu-expenses-form-grid">
         <div className="cu-expenses-field cu-expenses-form-full">
           <label className="cu-expenses-label" htmlFor="settlement-group-id">
-            Group ID<span className="cu-expenses-required">*</span>
+            Group<span className="cu-expenses-required">*</span>
           </label>
           <input
             id="settlement-group-id"
             type="text"
-            className="cu-expenses-input cu-mono"
-            value={values.groupId}
+            className="cu-expenses-input"
+            value={groupName?.trim() || 'Selected group'}
             disabled
           />
         </div>
@@ -346,6 +350,7 @@ function SettlementFormBody({
 export function RecordSettlementModal({
   isOpen,
   groupId,
+  groupName,
   initialTransfer,
   balances,
   members,
@@ -383,6 +388,7 @@ export function RecordSettlementModal({
         <SettlementFormBody
           key={bodyKey}
           groupId={groupId}
+          groupName={groupName}
           initialTransfer={initialTransfer}
           balances={balances}
           members={members}

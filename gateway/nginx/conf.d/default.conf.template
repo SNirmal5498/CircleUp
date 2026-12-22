@@ -180,6 +180,7 @@ server {
 
     # Media Service routes (Agent 4 — Media & Albums API; container port 8087)
     location ^~ /api/media {
+        client_max_body_size 6m;
         set $media_upstream "http://${MEDIA_UPSTREAM_HOST}:8087";
         proxy_pass $media_upstream;
 

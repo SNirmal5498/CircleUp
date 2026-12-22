@@ -97,4 +97,15 @@ export const authApi = {
     );
     return data;
   },
+
+  async changePassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<MessageResponse> {
+    const { data } = await httpClient.post<MessageResponse>(
+      '/auth/change-password',
+      { currentPassword, newPassword },
+    );
+    return data;
+  },
 };

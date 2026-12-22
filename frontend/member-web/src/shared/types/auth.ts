@@ -21,6 +21,7 @@ export interface LoginRequest {
 export interface RegisterRequest {
   email: string;
   password: string;
+  fullName?: string;
 }
 
 export interface AuthResponse {
@@ -36,6 +37,7 @@ export interface AuthResponse {
 export interface CurrentUserResponse {
   id: string;
   roles: Role[];
+  emailVerified?: boolean;
 }
 
 export interface AuthContextValue {

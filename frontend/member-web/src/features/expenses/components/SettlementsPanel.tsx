@@ -1,4 +1,5 @@
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { formatMemberFallbackLabel } from '../api/expenseApi';
 import type {
   ExpenseMemberOption,
   SettlementResponse,
@@ -31,7 +32,7 @@ function formatUserDisplay(
   if (member?.email) {
     return member.email;
   }
-  return userId;
+  return formatMemberFallbackLabel(userId);
 }
 
 function settlementBadgeClass(status: SettlementStatus): string {

@@ -14,6 +14,11 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: 5173,
       strictPort: true,
+
+      allowedHosts: [
+        'iqpum-110-172-151-105.free.pinggy.net',
+      ],
+
       proxy: {
         '/api/auth': {
           target: authTarget,

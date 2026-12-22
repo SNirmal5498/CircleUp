@@ -155,16 +155,21 @@ describe('ProfilePage', () => {
     expect(screen.getByText('Profile saved')).toBeInTheDocument();
   });
 
-  it('skips PUT and notifies user when submitting with no changes', async () => {
+  it('disables Save changes until a profile field is edited', async () => {
     mockedGet.mockResolvedValueOnce(resolvedWith(sampleProfile()));
 
     render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-
+    const saveButton = screen.getByRole('button', { name: 'Save changes' });
+    expect(saveButton).toBeDisabled();
     expect(mockedPut).not.toHaveBeenCalled();
-    expect(await screen.findByText('No changes made')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Alice Updated' } });
+    expect(saveButton).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Alice Example' } });
+    expect(saveButton).toBeDisabled();
   });
 
   it('shows a forbidden message when saving returns HTTP 403', async () => {
@@ -440,5 +445,21 @@ describe('ProfilePage', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Alice Example' })).toBeInTheDocument();
+  });
+
+  it('keeps Change Password hidden by default, opens on click, and closes on Cancel', async () => {
+    mockedGet.mockResolvedValueOnce(resolvedWith(sampleProfile()));
+
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
+
+    expect(await screen.findByRole('heading', { name: 'Alice Example' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Change Password' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    expect(await screen.findByRole('heading', { name: 'Change Password' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Current password')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('heading', { name: 'Change Password' })).not.toBeInTheDocument();
   });
 });

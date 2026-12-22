@@ -14,9 +14,21 @@ export interface LoginFormErrors {
 }
 
 export interface RegisterFormErrors {
+  fullName?: string;
   email?: string;
   password?: string;
   confirmPassword?: string;
+}
+
+export function validateFullName(rawName: string): string | undefined {
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    return 'Full name is required.';
+  }
+  if (trimmed.length > 120) {
+    return 'Full name must not exceed 120 characters.';
+  }
+  return undefined;
 }
 
 export function getUtf8ByteLength(value: string): number {
@@ -85,8 +97,15 @@ export function validateRegisterForm(
   email: string,
   password: string,
   confirmPassword: string,
+  fullName?: string,
 ): RegisterFormErrors {
   const errors: RegisterFormErrors = {};
+  if (fullName !== undefined) {
+    const fullNameError = validateFullName(fullName);
+    if (fullNameError) {
+      errors.fullName = fullNameError;
+    }
+  }
   const emailError = validateEmail(email);
   const passwordError = validateRegistrationPassword(password);
 

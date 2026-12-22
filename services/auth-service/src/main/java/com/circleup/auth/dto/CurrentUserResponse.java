@@ -7,10 +7,15 @@ import java.util.List;
  */
 public record CurrentUserResponse(
 		String id,
-		List<String> roles
+		List<String> roles,
+		Boolean emailVerified
 ) {
 
 	public CurrentUserResponse {
 		roles = roles == null ? List.of() : List.copyOf(roles);
+	}
+
+	public CurrentUserResponse(String id, List<String> roles) {
+		this(id, roles, null);
 	}
 }

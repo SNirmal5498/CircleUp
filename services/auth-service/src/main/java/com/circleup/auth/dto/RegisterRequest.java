@@ -16,6 +16,12 @@ public record RegisterRequest(
 		@NotBlank(message = "Password must not be blank")
 		@Size(min = 8, max = 72, message = "Password must be between 8 and 72 characters")
 		@MaxUtf8Bytes(value = 72, message = "Password must not exceed 72 UTF-8 bytes")
-		String password
+		String password,
+
+		@Size(max = 120, message = "Full name must not exceed 120 characters")
+		String fullName
 ) {
+	public RegisterRequest(String email, String password) {
+		this(email, password, null);
+	}
 }

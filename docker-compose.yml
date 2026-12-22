@@ -100,6 +100,11 @@ services:
       AUTH_BOOTSTRAP_ADMIN_ENABLED: ${AUTH_BOOTSTRAP_ADMIN_ENABLED:-false}
       AUTH_BOOTSTRAP_ADMIN_EMAIL: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}
       AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:-}
+      # Best-effort authenticated User Service profile sync after registration
+      # Uses AUTH_USER_SERVICE_URL so host-local USER_SERVICE_URL=http://localhost:8081 in .env never breaks Docker DNS
+      AUTH_USER_PROFILE_SYNC_ENABLED: ${AUTH_USER_PROFILE_SYNC_ENABLED:-true}
+      USER_SERVICE_URL: ${AUTH_USER_SERVICE_URL:-http://circleup-user:8081}
+      USER_SERVICE_TIMEOUT_MS: ${USER_SERVICE_TIMEOUT_MS:-3000}
     networks:
       - circleup-net
     healthcheck:
@@ -242,7 +247,7 @@ services:
       # Invitation expiry & invitee check (keep disabled until user-service is deployed in Compose)
       GROUP_INVITATION_EXPIRATION: ${GROUP_INVITATION_EXPIRATION:-7d}
       GROUP_VERIFY_INVITEE_EXISTS: ${GROUP_VERIFY_INVITEE_EXISTS:-false}
-      USER_SERVICE_URL: ${USER_SERVICE_URL:-http://circleup-user:8081}
+      USER_SERVICE_URL: ${GROUP_USER_SERVICE_URL:-http://circleup-user:8081}
       # Validation-only JWT configuration matching Auth Service
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}

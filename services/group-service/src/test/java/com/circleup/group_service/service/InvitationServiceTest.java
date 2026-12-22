@@ -9,7 +9,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,8 +49,13 @@ class InvitationServiceTest {
     }
 
     private Group group(String groupId, String status) {
+        return group(groupId, "Group " + groupId, status);
+    }
+
+    private Group group(String groupId, String name, String status) {
         Group g = new Group();
         g.setGroupId(groupId);
+        g.setName(name);
         g.setStatus(status);
         return g;
     }
@@ -170,11 +178,56 @@ class InvitationServiceTest {
     void getInvitationByIdRestrictsAccessToInviteeOrOwner() {
         when(invitationRepository.findById("inv-1"))
                 .thenReturn(Optional.of(pendingInvitation("inv-1", "g1", "u2")));
+        when(groupRepository.findById("g1")).thenReturn(Optional.of(group("g1", "Weekend Friends", "ACTIVE")));
         when(membershipRepository.findByGroupIdAndUserId("g1", "stranger")).thenReturn(Optional.empty());
 
         assertThrows(GroupOperationForbiddenException.class, () ->
                 invitationService.getInvitationById("inv-1", "stranger"));
-        assertEquals("inv-1", invitationService.getInvitationById("inv-1", "u2").invitationId());
+        InvitationResponseDTO fetched = invitationService.getInvitationById("inv-1", "u2");
+        assertEquals("inv-1", fetched.invitationId());
+        assertEquals("Weekend Friends", fetched.groupName());
+    }
+
+    @Test
+    void listInvitationsForUserBatchLoadsGroupNamesAndInviterNamesWithoutNPlusOne() {
+        com.circleup.group_service.client.UserDirectoryClient dir =
+                Mockito.mock(com.circleup.group_service.client.UserDirectoryClient.class);
+        InvitationService serviceWithDir = new InvitationService(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                dir,
+                java.time.Duration.ofDays(7),
+                false,
+                java.time.Clock.systemUTC());
+
+        Invitation inv1 = pendingInvitation("inv-1", "g1", "u2");
+        inv1.setInvitedByUserId("owner-1");
+        Invitation inv2 = pendingInvitation("inv-2", "g1", "u2");
+        inv2.setInvitedByUserId("owner-1");
+        Invitation inv3 = pendingInvitation("inv-3", "g2", "u2");
+        inv3.setInvitedByUserId("owner-2");
+        when(invitationRepository.findByInviteeUserIdOrderByCreatedAtDesc("u2"))
+                .thenReturn(List.of(inv1, inv2, inv3));
+        when(groupRepository.findAllById(Set.of("g1", "g2")))
+                .thenReturn(List.of(
+                        group("g1", "Weekend Friends", "ACTIVE"),
+                        group("g2", "Book Club", "ACTIVE")));
+        when(dir.findDisplayNamesByUserIds(Set.of("owner-1", "owner-2")))
+                .thenReturn(Map.of("owner-1", "Alice Owner"));
+
+        List<InvitationResponseDTO> results = serviceWithDir.listInvitationsForUser("u2", null);
+
+        assertEquals(3, results.size());
+        assertEquals("Weekend Friends", results.get(0).groupName());
+        assertEquals("Alice Owner", results.get(0).inviterName());
+        assertEquals("Weekend Friends", results.get(1).groupName());
+        assertEquals("Alice Owner", results.get(1).inviterName());
+        assertEquals("Book Club", results.get(2).groupName());
+        assertEquals(null, results.get(2).inviterName());
+        verify(groupRepository).findAllById(Set.of("g1", "g2"));
+        verify(groupRepository, never()).findById(any());
+        verify(dir).findDisplayNamesByUserIds(Set.of("owner-1", "owner-2"));
     }
 
     @Test
