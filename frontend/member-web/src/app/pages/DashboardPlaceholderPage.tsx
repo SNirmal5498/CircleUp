@@ -1,4 +1,9 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { groupsApi } from '../../features/groups/api/groupsApi';
+import type { GroupSummary } from '../../features/groups/types';
+import { invitationsApi } from '../../features/invitations/api/invitationsApi';
+import type { Invitation } from '../../features/invitations/types';
 import { EmptyState } from '../../shared/components/EmptyState';
 import {
   ActivityIcon,
@@ -22,29 +27,79 @@ function getGreeting(): string {
 const QUICK_ACTIONS = [
   {
     title: 'Create a Group',
-    description: 'Bring close friends or roommates together in one shared circle.',
+    description: 'Create or open groups to plan together with friends.',
     icon: UsersIcon,
-  },
-  {
-    title: 'Plan an Event',
-    description: 'Schedule dinners, trips, and hangouts with easy RSVPs.',
-    icon: CalendarIcon,
+    to: '/groups',
+    badge: 'Live',
   },
   {
     title: 'View Invitations',
     description: 'Keep track of group invites and respond in one tap.',
     icon: MailIcon,
+    to: '/invitations',
+    badge: 'Live',
   },
   {
     title: 'Manage Expenses',
     description: 'Split bills fairly and keep everyone on the same page.',
     icon: WalletIcon,
+    to: '/expenses',
+    badge: 'Live',
+  },
+  {
+    title: 'Media Albums',
+    description: 'Upload and browse shared group photos and albums.',
+    icon: ImageIcon,
+    to: '/media',
+    badge: 'Live',
   },
 ];
 
 export function DashboardPlaceholderPage() {
   const { isAuthenticated, user } = useAuth();
   const greeting = getGreeting();
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [loadedForUser, setLoadedForUser] = useState<string | null>(null);
+
+  const activeUserId = isAuthenticated && user?.id ? user.id : null;
+  const loading = Boolean(activeUserId) && loadedForUser !== activeUserId;
+
+  useEffect(() => {
+    if (!activeUserId) {
+      return;
+    }
+
+    let cancelled = false;
+    Promise.allSettled([
+      groupsApi.listGroupsForMember(activeUserId),
+      invitationsApi.listInvitationsForUser(activeUserId),
+    ])
+      .then(([groupsResult, invitationsResult]) => {
+        if (cancelled) return;
+        setGroups(
+          groupsResult.status === 'fulfilled' && Array.isArray(groupsResult.value)
+            ? groupsResult.value
+            : [],
+        );
+        setInvitations(
+          invitationsResult.status === 'fulfilled' && Array.isArray(invitationsResult.value)
+            ? invitationsResult.value
+            : [],
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedForUser(activeUserId);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUserId]);
+
+  const visibleGroups = activeUserId ? groups : [];
+  const visibleInvitations = activeUserId ? invitations : [];
+  const pendingInvitations = visibleInvitations.filter((inv) => inv.status === 'PENDING');
 
   return (
     <div className="cu-stack">
@@ -66,8 +121,8 @@ export function DashboardPlaceholderPage() {
 
           <div className="cu-welcome-actions">
             {isAuthenticated ? (
-              <Link to="/workspace" className="cu-btn cu-btn--primary">
-                <span>Open Member Workspace</span>
+              <Link to="/groups" className="cu-btn cu-btn--primary">
+                <span>Open My Groups</span>
                 <ArrowRightIcon size={16} />
               </Link>
             ) : (
@@ -106,25 +161,25 @@ export function DashboardPlaceholderPage() {
           <h2 id="quick-actions-heading" className="cu-section-title">
             Quick Actions
           </h2>
-          <span className="cu-muted">Available as features roll out</span>
+          <span className="cu-muted">Connected to live CircleUp services</span>
         </div>
 
         <div className="cu-actions-grid">
           {QUICK_ACTIONS.map((action) => {
             const Icon = action.icon;
             return (
-              <div key={action.title} className="cu-action-card">
+              <Link key={action.title} to={action.to} className="cu-action-card" style={{ textDecoration: 'none', color: 'inherit' }}>
                 <div className="cu-action-top">
                   <span className="cu-action-icon">
                     <Icon size={18} />
                   </span>
-                  <span className="cu-badge">Coming soon</span>
+                  <span className="cu-badge cu-badge--primary">{action.badge}</span>
                 </div>
                 <div>
                   <h3 className="cu-action-title">{action.title}</h3>
                   <p className="cu-action-desc">{action.description}</p>
                 </div>
-              </div>
+              </Link>
             );
           })}
         </div>
@@ -134,19 +189,35 @@ export function DashboardPlaceholderPage() {
         <article className="cu-card">
           <div className="cu-panel-header">
             <h2 className="cu-panel-title">My Groups</h2>
-            <span className="cu-badge">0 groups</span>
+            <span className="cu-badge">{loading ? 'Loading...' : `${visibleGroups.length} ${visibleGroups.length === 1 ? 'group' : 'groups'}`}</span>
           </div>
-          <EmptyState
-            icon={<UsersIcon size={20} />}
-            title="No groups yet"
-            description="Create your first group and start planning together once Groups goes live."
-          />
+          {visibleGroups.length > 0 ? (
+            <div className="cu-stack">
+              {visibleGroups.slice(0, 3).map((group) => (
+                <div key={group.groupId} className="cu-panel-header">
+                  <span>{group.name}</span>
+                  <Link to={`/groups/${group.groupId}/expenses`} className="cu-btn">
+                    Expenses
+                  </Link>
+                </div>
+              ))}
+              <Link to="/groups" className="cu-btn">
+                View all groups
+              </Link>
+            </div>
+          ) : (
+            <EmptyState
+              icon={<UsersIcon size={20} />}
+              title="No groups yet"
+              description="Create your first group in Groups to start sharing expenses and media."
+            />
+          )}
         </article>
 
         <article className="cu-card">
           <div className="cu-panel-header">
             <h2 className="cu-panel-title">Upcoming Events</h2>
-            <span className="cu-badge">0 events</span>
+            <span className="cu-badge">Coming soon</span>
           </div>
           <EmptyState
             icon={<CalendarIcon size={20} />}
@@ -158,13 +229,24 @@ export function DashboardPlaceholderPage() {
         <article className="cu-card">
           <div className="cu-panel-header">
             <h2 className="cu-panel-title">Pending Invitations</h2>
-            <span className="cu-badge">0 pending</span>
+            <span className="cu-badge">{loading ? 'Loading...' : `${pendingInvitations.length} pending`}</span>
           </div>
-          <EmptyState
-            icon={<MailIcon size={20} />}
-            title="You're all caught up"
-            description="New group invitations from friends will show up here for quick responses."
-          />
+          {pendingInvitations.length > 0 ? (
+            <div className="cu-stack">
+              <p className="cu-muted">
+                You have {pendingInvitations.length} pending group {pendingInvitations.length === 1 ? 'invitation' : 'invitations'}.
+              </p>
+              <Link to="/invitations" className="cu-btn cu-btn--primary">
+                Review invitations
+              </Link>
+            </div>
+          ) : (
+            <EmptyState
+              icon={<MailIcon size={20} />}
+              title="You're all caught up"
+              description="New group invitations from friends will show up here for quick responses."
+            />
+          )}
         </article>
 
         <article className="cu-card">

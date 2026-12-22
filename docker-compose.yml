@@ -316,9 +316,17 @@ services:
     build:
       context: ./services/user-service
       dockerfile: Dockerfile
-    image: circleup-user-service:latest
+    image: circleup-user-service:1.0
     container_name: circleup-user
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
     depends_on:
       redis:
         condition: service_healthy
@@ -328,16 +336,24 @@ services:
       DB_NAME: ${DB_NAME:-circleup_wxgv}
       USER_DB_USERNAME: ${USER_DB_USERNAME}
       USER_DB_PASSWORD: ${USER_DB_PASSWORD}
+      # Option A runtime-only isolation: migrations run separately under circleup_wxgv_user
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-false}
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET:?CIRCLEUP_JWT_SECRET must be set in the root .env}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
       AUTH_REFRESH_TOKEN_KEY_PREFIX: ${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}
-    ports:
-      - "127.0.0.1:8081:8081"
     networks:
       - circleup-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
 
   gateway:
     build:
