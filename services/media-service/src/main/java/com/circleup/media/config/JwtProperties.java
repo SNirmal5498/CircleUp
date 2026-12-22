@@ -26,6 +26,28 @@ public class JwtProperties {
 	@NotBlank(message = "JWT issuer must not be blank")
 	private String issuer = "circleup-auth-service";
 
+	private Revocation revocation = new Revocation();
+
+	public Revocation getRevocation() {
+		return revocation;
+	}
+
+	public void setRevocation(Revocation revocation) {
+		this.revocation = revocation != null ? revocation : new Revocation();
+	}
+
+	public static class Revocation {
+		private String keyPrefix = "circleup:auth";
+
+		public String getKeyPrefix() {
+			return keyPrefix;
+		}
+
+		public void setKeyPrefix(String keyPrefix) {
+			this.keyPrefix = keyPrefix;
+		}
+	}
+
 	public String getSecret() {
 		return secret;
 	}

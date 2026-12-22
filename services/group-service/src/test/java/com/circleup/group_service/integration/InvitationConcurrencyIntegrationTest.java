@@ -153,4 +153,45 @@ class InvitationConcurrencyIntegrationTest {
         assertThat(r.isMember()).isTrue();
         assertThat(membershipRepository.findByGroupId(group.groupId())).hasSize(2);
     }
+
+    @Test
+    void concurrentCreateInvitationsProduceExactlyOnePendingInvitation() throws Exception {
+        String owner = UUID.randomUUID().toString();
+        String invitee = UUID.randomUUID().toString();
+        GroupResponseDTO group = groupService.createGroup(new GroupCreateRequestDTO("RaceCreate", "d"), owner);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger ok = new AtomicInteger();
+        AtomicInteger fail = new AtomicInteger();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Void>> futures = List.of(1, 2).stream()
+                    .map(i -> pool.submit((Callable<Void>) () -> {
+                        ready.countDown();
+                        start.await();
+                        try {
+                            invitationService.createInvitation(
+                                    group.groupId(), new InvitationCreateRequestDTO(invitee), owner);
+                            ok.incrementAndGet();
+                        } catch (RuntimeException ex) {
+                            fail.incrementAndGet();
+                        }
+                        return null;
+                    }))
+                    .toList();
+            ready.await();
+            start.countDown();
+            for (Future<Void> f : futures) {
+                f.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(ok.get()).isEqualTo(1);
+        assertThat(fail.get()).isEqualTo(1);
+        assertThat(invitationRepository.findByGroupIdAndStatus(group.groupId(), "PENDING")).hasSize(1);
+    }
 }

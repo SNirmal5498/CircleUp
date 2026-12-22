@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Collections;
@@ -112,9 +113,15 @@ public class JwtValidationService {
 			return null;
 		}
 		Object raw = claims.get(CLAIM_TOKEN_VERSION);
-		if (raw instanceof Number number) {
-			long version = number.longValue();
+		if (raw instanceof Integer || raw instanceof Long || raw instanceof Short || raw instanceof Byte) {
+			long version = ((Number) raw).longValue();
 			return version >= 0 ? version : null;
+		}
+		if (raw instanceof BigInteger bigInt) {
+			if (bigInt.signum() < 0 || bigInt.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+				return null;
+			}
+			return bigInt.longValueExact();
 		}
 		return null;
 	}

@@ -10,12 +10,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Validates incoming HS256 JWT access tokens issued by Auth Service.
@@ -24,9 +26,10 @@ import java.util.Objects;
 @Service
 public class JwtValidationService {
 
-	private static final String CLAIM_ROLES = "roles";
-	private static final String CLAIM_TOKEN_TYPE = "tokenType";
-	private static final String TOKEN_TYPE_ACCESS = "ACCESS";
+	public static final String CLAIM_ROLES = "roles";
+	public static final String CLAIM_TOKEN_TYPE = "tokenType";
+	public static final String CLAIM_TOKEN_VERSION = "ver";
+	public static final String TOKEN_TYPE_ACCESS = "ACCESS";
 
 	private final JwtProperties jwtProperties;
 	private final SecretKey verificationKey;
@@ -47,9 +50,6 @@ public class JwtValidationService {
 		this.verificationKey = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
 	}
 
-	/**
-	 * Validates signature, expiration, issuer, tokenType == "ACCESS", and non-blank subject.
-	 */
 	public Claims parseAndValidateToken(String token) {
 		if (token == null || token.isBlank()) {
 			throw new IllegalArgumentException("JWT token must not be blank.");
@@ -62,9 +62,6 @@ public class JwtValidationService {
 		return claims;
 	}
 
-	/**
-	 * Extracts the authenticated user's UUID subject from validated claims.
-	 */
 	public String extractSubject(Claims claims) {
 		Objects.requireNonNull(claims, "claims must not be null");
 		String subject = claims.getSubject();
@@ -74,9 +71,15 @@ public class JwtValidationService {
 		return subject;
 	}
 
-	/**
-	 * Extracts role strings from validated claims, preserving the ROLE_ prefix as-is.
-	 */
+	public UUID extractUserId(Claims claims) {
+		String subject = extractSubject(claims);
+		try {
+			return UUID.fromString(subject.trim());
+		} catch (IllegalArgumentException ex) {
+			throw new IllegalArgumentException("JWT subject (sub) must be a valid UUID.", ex);
+		}
+	}
+
 	public List<String> extractRoles(Claims claims) {
 		Objects.requireNonNull(claims, "claims must not be null");
 		Object rawRoles = claims.get(CLAIM_ROLES);
@@ -91,15 +94,35 @@ public class JwtValidationService {
 	}
 
 	/**
-	 * Returns true only when signature, expiration, issuer, tokenType, and subject are all valid.
+	 * Extracts the per-user token version ("ver") claim as a non-negative exact integral value.
+	 * Rejects floating-point/fractional numbers, strings, negative values, and missing claims.
 	 */
+	public static Long extractTokenVersion(Claims claims) {
+		if (claims == null) {
+			return null;
+		}
+		Object raw = claims.get(CLAIM_TOKEN_VERSION);
+		if (raw instanceof Integer || raw instanceof Long || raw instanceof Short || raw instanceof Byte) {
+			long version = ((Number) raw).longValue();
+			return version >= 0 ? version : null;
+		}
+		if (raw instanceof BigInteger bigInt) {
+			if (bigInt.signum() < 0 || bigInt.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+				return null;
+			}
+			return bigInt.longValueExact();
+		}
+		return null;
+	}
+
 	public boolean isTokenValid(String token) {
 		if (token == null || token.isBlank()) {
 			return false;
 		}
 		try {
-			parseAndValidateToken(token);
-			return true;
+			Claims claims = parseAndValidateToken(token);
+			extractUserId(claims);
+			return extractTokenVersion(claims) != null;
 		} catch (JwtException | IllegalArgumentException ex) {
 			return false;
 		}

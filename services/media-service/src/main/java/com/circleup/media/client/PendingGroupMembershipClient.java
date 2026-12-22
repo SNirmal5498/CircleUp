@@ -1,15 +1,11 @@
 package com.circleup.media.client;
 
-import org.springframework.context.annotation.Profile;
-import org.springframework.stereotype.Component;
-
 import java.util.UUID;
 
 /**
- * Fail-closed default implementation until Group Service publishes its membership verification API contract.
+ * Legacy fail-closed placeholder superseded by {@link HttpGroupMembershipClient}.
+ * No longer registered as a Spring bean in production profiles.
  */
-@Component
-@Profile("!local-dev")
 public class PendingGroupMembershipClient implements GroupMembershipClient {
 
 	@Override

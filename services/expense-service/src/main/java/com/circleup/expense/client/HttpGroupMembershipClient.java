@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -90,9 +91,17 @@ public class HttpGroupMembershipClient implements GroupMembershipClient {
 					.map(GroupMemberPayload::userId)
 					.filter(id -> id != null && !id.isBlank())
 					.anyMatch(memberId -> matchesUserId(memberId, userId));
+		} catch (HttpClientErrorException.Forbidden ex) {
+			log.debug("Group Service denied access (HTTP 403) for group {}", groupId);
+			return false;
 		} catch (HttpClientErrorException.NotFound ex) {
 			log.debug("Group {} not found while checking membership for user {}", groupId, userId);
 			return false;
+		} catch (HttpClientErrorException.Unauthorized ex) {
+			log.debug("Group Service rejected authentication (HTTP 401) for group {}", groupId);
+			throw new InsufficientAuthenticationException(
+					"Authentication was rejected during group membership verification.", ex
+			);
 		} catch (RestClientResponseException ex) {
 			log.warn("Group Service membership lookup returned HTTP {} for group {}",
 					ex.getStatusCode().value(), groupId);

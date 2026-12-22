@@ -10,6 +10,17 @@ public record InvitationResponseDTO(
         String invitedByUserId,
         String status,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Instant expiresAt
 ) {
+    public InvitationResponseDTO(
+            String invitationId,
+            String groupId,
+            String inviteeUserId,
+            String invitedByUserId,
+            String status,
+            Instant createdAt,
+            Instant updatedAt) {
+        this(invitationId, groupId, inviteeUserId, invitedByUserId, status, createdAt, updatedAt, null);
+    }
 }

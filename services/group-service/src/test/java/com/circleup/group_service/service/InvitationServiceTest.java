@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -24,6 +25,7 @@ import com.circleup.group_service.exception.DuplicateInvitationException;
 import com.circleup.group_service.exception.GroupArchivedException;
 import com.circleup.group_service.exception.GroupOperationForbiddenException;
 import com.circleup.group_service.exception.InvalidInvitationStateException;
+import com.circleup.group_service.exception.UserServiceUnavailableException;
 import com.circleup.group_service.repository.GroupMembershipRepository;
 import com.circleup.group_service.repository.GroupRepository;
 import com.circleup.group_service.repository.InvitationRepository;
@@ -173,5 +175,136 @@ class InvitationServiceTest {
         assertThrows(GroupOperationForbiddenException.class, () ->
                 invitationService.getInvitationById("inv-1", "stranger"));
         assertEquals("inv-1", invitationService.getInvitationById("inv-1", "u2").invitationId());
+    }
+
+    @Test
+    void expiredInvitationCannotBeAcceptedAndValidInvitationSetsExpiry() {
+        java.time.Instant fixedNow = Instant.parse("2026-12-21T12:00:00Z");
+        java.time.Clock fixedClock = java.time.Clock.fixed(fixedNow, java.time.ZoneOffset.UTC);
+        com.circleup.group_service.client.UserDirectoryClient dir =
+                Mockito.mock(com.circleup.group_service.client.UserDirectoryClient.class);
+
+        InvitationService expiringService = new InvitationService(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                dir,
+                java.time.Duration.ofDays(7),
+                true,
+                fixedClock);
+
+        when(groupRepository.findById("g1")).thenReturn(Optional.of(group("g1", "ACTIVE")));
+        when(groupRepository.findByIdForUpdate("g1")).thenReturn(Optional.of(group("g1", "ACTIVE")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "owner-1"))
+                .thenReturn(Optional.of(membership("g1", "owner-1", "OWNER")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "missing-u")).thenReturn(Optional.empty());
+        when(invitationRepository.findByGroupIdAndInviteeUserIdAndStatus("g1", "missing-u", "PENDING"))
+                .thenReturn(Optional.empty());
+        when(dir.userExists("missing-u")).thenReturn(false);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                expiringService.createInvitation("g1", new InvitationCreateRequestDTO("missing-u"), "owner-1"));
+        verify(groupRepository, never()).findByIdForUpdate("g1");
+
+        when(dir.userExists("valid-u")).thenReturn(true);
+        when(membershipRepository.findByGroupIdAndUserId("g1", "valid-u")).thenReturn(Optional.empty());
+        when(invitationRepository.findByGroupIdAndInviteeUserIdAndStatus("g1", "valid-u", "PENDING"))
+                .thenReturn(Optional.empty());
+        when(invitationRepository.save(any(Invitation.class))).thenAnswer(i -> i.getArgument(0));
+
+        InvitationResponseDTO created = expiringService.createInvitation(
+                "g1", new InvitationCreateRequestDTO("valid-u"), "owner-1");
+        assertEquals(fixedNow.plus(java.time.Duration.ofDays(7)), created.expiresAt());
+
+        InOrder createOrder = inOrder(groupRepository, dir, invitationRepository);
+        createOrder.verify(groupRepository).findById("g1");
+        createOrder.verify(dir).userExists("valid-u");
+        createOrder.verify(groupRepository).findByIdForUpdate("g1");
+        createOrder.verify(invitationRepository).save(any(Invitation.class));
+
+        Invitation expired = pendingInvitation("inv-exp", "g1", "valid-u");
+        expired.setExpiresAt(fixedNow.minusSeconds(1));
+        stubLocked(expired, group("g1", "ACTIVE"));
+
+        assertThrows(InvalidInvitationStateException.class, () ->
+                expiringService.acceptInvitation("inv-exp", "valid-u"));
+
+        Invitation legacyNullExpiry = pendingInvitation("inv-legacy", "g1", "valid-u");
+        legacyNullExpiry.setExpiresAt(null);
+        stubLocked(legacyNullExpiry, group("g1", "ACTIVE"));
+        when(membershipRepository.existsByGroupIdAndUserId("g1", "valid-u")).thenReturn(false);
+        assertEquals("ACCEPTED", expiringService.acceptInvitation("inv-legacy", "valid-u").status());
+    }
+
+    @Test
+    void createInvitationRejectsNonOwnerAndUserServiceOutageWithoutAcquiringLock() {
+        com.circleup.group_service.client.UserDirectoryClient dir =
+                Mockito.mock(com.circleup.group_service.client.UserDirectoryClient.class);
+        InvitationService verifyingService = new InvitationService(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                dir,
+                java.time.Duration.ofDays(7),
+                true,
+                java.time.Clock.systemUTC());
+
+        when(groupRepository.findById("g1")).thenReturn(Optional.of(group("g1", "ACTIVE")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "member-1"))
+                .thenReturn(Optional.of(membership("g1", "member-1", "MEMBER")));
+
+        assertThrows(GroupOperationForbiddenException.class, () ->
+                verifyingService.createInvitation("g1", new InvitationCreateRequestDTO("u2"), "member-1"));
+        verify(dir, never()).userExists(any());
+        verify(groupRepository, never()).findByIdForUpdate("g1");
+
+        when(membershipRepository.findByGroupIdAndUserId("g1", "owner-1"))
+                .thenReturn(Optional.of(membership("g1", "owner-1", "OWNER")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "u2")).thenReturn(Optional.empty());
+        when(invitationRepository.findByGroupIdAndInviteeUserIdAndStatus("g1", "u2", "PENDING"))
+                .thenReturn(Optional.empty());
+        when(dir.userExists("u2")).thenThrow(new UserServiceUnavailableException("down"));
+
+        assertThrows(UserServiceUnavailableException.class, () ->
+                verifyingService.createInvitation("g1", new InvitationCreateRequestDTO("u2"), "owner-1"));
+        verify(groupRepository, never()).findByIdForUpdate("g1");
+        verify(invitationRepository, never()).save(any());
+    }
+
+    @Test
+    void createInvitationRevalidatesGroupStateAndOwnershipAfterExternalHttpCheck() {
+        com.circleup.group_service.client.UserDirectoryClient dir =
+                Mockito.mock(com.circleup.group_service.client.UserDirectoryClient.class);
+        InvitationService verifyingService = new InvitationService(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                dir,
+                java.time.Duration.ofDays(7),
+                true,
+                java.time.Clock.systemUTC());
+
+        when(groupRepository.findById("g1")).thenReturn(Optional.of(group("g1", "ACTIVE")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "owner-1"))
+                .thenReturn(Optional.of(membership("g1", "owner-1", "OWNER")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "u2")).thenReturn(Optional.empty());
+        when(invitationRepository.findByGroupIdAndInviteeUserIdAndStatus("g1", "u2", "PENDING"))
+                .thenReturn(Optional.empty());
+        when(dir.userExists("u2")).thenReturn(true);
+
+        // Group becomes ARCHIVED while HTTP validation is in flight
+        when(groupRepository.findByIdForUpdate("g1")).thenReturn(Optional.of(group("g1", "ARCHIVED")));
+        assertThrows(GroupArchivedException.class, () ->
+                verifyingService.createInvitation("g1", new InvitationCreateRequestDTO("u2"), "owner-1"));
+        verify(invitationRepository, never()).save(any());
+
+        // Caller is demoted from OWNER to MEMBER while HTTP validation is in flight
+        when(groupRepository.findByIdForUpdate("g1")).thenReturn(Optional.of(group("g1", "ACTIVE")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "owner-1"))
+                .thenReturn(Optional.of(membership("g1", "owner-1", "OWNER")))
+                .thenReturn(Optional.of(membership("g1", "owner-1", "MEMBER")));
+        assertThrows(GroupOperationForbiddenException.class, () ->
+                verifyingService.createInvitation("g1", new InvitationCreateRequestDTO("u2"), "owner-1"));
+        verify(invitationRepository, never()).save(any());
     }
 }

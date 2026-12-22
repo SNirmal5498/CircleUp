@@ -156,6 +156,8 @@ services:
     depends_on:
       minio:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: ${MEDIA_SPRING_PROFILES_ACTIVE:-prod}
       # Shared PostgreSQL database with isolated 'media_service' schema
@@ -169,6 +171,13 @@ services:
       # Validation-only JWT configuration matching Auth Service
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Redis connection for mandatory fail-closed token-version verification
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
       # MinIO object storage (internal endpoint for server ops, public for presigned browser URLs)
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
@@ -188,6 +197,8 @@ services:
       MEDIA_CLEANUP_FAILED_RETENTION: ${MEDIA_CLEANUP_FAILED_RETENTION:-30m}
       MEDIA_CLEANUP_INTERVAL: ${MEDIA_CLEANUP_INTERVAL:-15m}
       MEDIA_CLEANUP_BATCH_SIZE: ${MEDIA_CLEANUP_BATCH_SIZE:-50}
+      # Group Service membership integration (internal Docker network)
+      GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
     networks:
       - circleup-net
     healthcheck:
@@ -220,9 +231,18 @@ services:
       DB_HOST: ${DB_HOST}
       DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${DB_NAME:-circleup_wxgv}
-      USER_DB_USERNAME: ${USER_DB_USERNAME}
+      # Shared Agent 2 DB role (circleup_agent2) — isolated to 'group_service' schema via JDBC URL
+      GROUP_DB_USERNAME: ${GROUP_DB_USERNAME:-${USER_DB_USERNAME:-circleup_agent2}}
+      GROUP_DB_PASSWORD: ${USER_DB_PASSWORD}
+      USER_DB_USERNAME: ${USER_DB_USERNAME:-circleup_agent2}
       USER_DB_PASSWORD: ${USER_DB_PASSWORD}
       GROUP_FLYWAY_CREATE_SCHEMAS: ${GROUP_FLYWAY_CREATE_SCHEMAS:-false}
+      # Option A runtime-only isolation: migrations run separately under circleup_wxgv_user
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-false}
+      # Invitation expiry & invitee check (keep disabled until user-service is deployed in Compose)
+      GROUP_INVITATION_EXPIRATION: ${GROUP_INVITATION_EXPIRATION:-7d}
+      GROUP_VERIFY_INVITEE_EXISTS: ${GROUP_VERIFY_INVITEE_EXISTS:-false}
+      USER_SERVICE_URL: ${USER_SERVICE_URL:-http://circleup-user:8081}
       # Validation-only JWT configuration matching Auth Service
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}

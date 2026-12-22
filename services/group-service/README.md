@@ -26,14 +26,38 @@ Never commit real secrets. All values are supplied via environment variables (or
 
 ---
 
-## 2. Database & Flyway
+## 2. Database, Shared Agent 2 Role & Flyway
 
 - **Shared database:** `circleup_wxgv` (`currentSchema=group_service&sslmode=require`)
+- **Agent 2 PostgreSQL role:** `circleup_agent2` — **one shared least-privilege role** for both `user_service` and `group_service` schemas (do **not** create a separate `circleup_group_app` role).
+- **Status:** Full least-privilege verification/isolation against the live database remains **PENDING** authorized DBA execution and validation.
+- **Environment variables:**
+  - `USER_DB_USERNAME=circleup_agent2` / `USER_DB_PASSWORD=<secret>` (shared by User Service and Group Service; `GROUP_DB_USERNAME` / `GROUP_DB_PASSWORD` remain optional overrides if needed, falling back to `USER_DB_*`).
+- **DBA provisioning SQL:** [docs/group-db-user-provisioning.sql](docs/group-db-user-provisioning.sql) (covers both `user_service` and `group_service`, excludes `auth`, `expense_service`, `media_service`, and never commits real passwords).
+- **Ownership & Flyway DDL note:**
+  - `user_service`: `USAGE` + `SELECT, INSERT, UPDATE` on `users` + `SELECT` on `flyway_schema_history`.
+  - `group_service`: `USAGE` + `SELECT, INSERT, UPDATE` on `groups`/`invitations` + `SELECT, INSERT, UPDATE, DELETE` on `group_memberships` + `SELECT` on `flyway_schema_history`. (`UPDATE` covers `SELECT ... FOR UPDATE` locking; no sequences exist in `V1`–`V3`.)
+  - Do **not** set a single-schema `search_path` on `circleup_agent2`; each service selects its own schema via `currentSchema` in the JDBC URL.
+  - Because `ALTER TABLE` / `CREATE INDEX` / `ADD CONSTRAINT` require **table ownership**, **Option A** is the approved strategy:
+    - **Runtime (both services):** `circleup_agent2` login + `SPRING_FLYWAY_ENABLED=false` + `spring.jpa.hibernate.ddl-auto=validate` + runtime DML only (no `CREATE` on either schema, no DDL).
+    - **Separate release-time migration procedure:**
+      1. Set `spring.flyway.enabled=true` and run migrations separately per schema using `circleup_wxgv_user` (or an explicitly approved non-superuser migration role), keeping migration credentials out of runtime containers:
+         - User Service: `jdbc:postgresql://<DB_HOST>:<DB_PORT>/circleup_wxgv?currentSchema=user_service&sslmode=require` with `spring.flyway.schemas=user_service`
+         - Group Service: `jdbc:postgresql://<DB_HOST>:<DB_PORT>/circleup_wxgv?currentSchema=group_service&sslmode=require` with `spring.flyway.schemas=group_service`
+      2. `ALTER DEFAULT PRIVILEGES FOR ROLE circleup_wxgv_user` in `docs/group-db-user-provisioning.sql` automatically grants runtime DML on any newly created tables/sequences to `circleup_agent2`.
+      3. Deploy/restart runtime containers with `circleup_agent2` and `SPRING_FLYWAY_ENABLED=false`.
+    - **Current status:** `SPRING_FLYWAY_ENABLED=false` is already configured for Group Service in root `docker-compose.yml` (and `.env.example`). Live DBA isolation remains **BLOCKED** pending authorized DBA execution of **Section 2** of `docs/group-db-user-provisioning.sql` (so `circleup_agent2` still owns the 6 tables and holds `CREATE` until Section 2 is committed and `circleup-group` is recreated).
+- **Rollback safety:** Never drop `circleup_agent2` or revoke `user_service` privileges during a Group Service-only rollback because the role is shared with User Service.
 - **Hibernate:** `ddl-auto=validate`, `open-in-view=false`
 - **Migrations:**
   - `V1__create_group_tables.sql` — `groups`, `group_memberships` (`UNIQUE (group_id, user_id)`), `invitations`.
   - `V2__add_group_lifecycle_and_constraints.sql` — additive `status` (`ACTIVE`/`ARCHIVED`), `archived_at`, `updated_at`, `CHECK` constraints, and indexes.
+  - `V3__add_invitation_expiry.sql` — additive `invitations.expires_at` (`NULL` preserved for legacy rows) and index `(status, expires_at)`.
 - Zero cross-schema foreign keys or direct access to `auth` / `user_service` tables.
+
+### Optional Invitee Verification & Expiry Config
+- `GROUP_INVITATION_EXPIRATION` (default `7d`): TTL assigned to new invitations. Expired invitations fail with `409 INVALID_INVITATION_STATE`.
+- `GROUP_VERIFY_INVITEE_EXISTS` (default `false`): when `true`, verifies `inviteeUserId` via `GET ${USER_SERVICE_URL}/api/users/{inviteeUserId}` (`404` → `400 BAD_REQUEST`, `5xx`/timeout → `503 USER_SERVICE_UNAVAILABLE`).
 
 ---
 

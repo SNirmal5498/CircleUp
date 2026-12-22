@@ -102,6 +102,17 @@ class JwtValidationServiceTest {
 		assertThrows(MalformedJwtException.class, () -> jwtValidationService.parseAndValidateToken("malformed.jwt.token"));
 	}
 
+	@Test
+	void rejectsFractionalStringAndNullTokenVersions() {
+		assertEquals(0L, JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 0).build()));
+		assertEquals(42L, JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 42L).build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 1.5).build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 1.0).build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", "2").build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", -3).build()));
+		assertNull(JwtValidationService.extractTokenVersion(null));
+	}
+
 	private String buildTestToken(
 			String secret,
 			String issuer,

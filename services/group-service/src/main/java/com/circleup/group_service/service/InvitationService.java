@@ -1,12 +1,20 @@
 package com.circleup.group_service.service;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.circleup.group_service.client.UserDirectoryClient;
 import com.circleup.group_service.dto.InvitationCreateRequestDTO;
 import com.circleup.group_service.dto.InvitationResponseDTO;
 import com.circleup.group_service.entity.Group;
@@ -25,7 +33,7 @@ import com.circleup.group_service.repository.InvitationRepository;
 /**
  * Business layer for the invitation lifecycle:
  * PENDING -> ACCEPTED (atomic MEMBER creation), DECLINED, or CANCELLED.
- * All caller identities must come from the validated JWT subject.
+ * Supports configurable invitation expiration and optional User Service invitee verification.
  */
 @Service
 public class InvitationService {
@@ -34,25 +42,153 @@ public class InvitationService {
     public static final String STATUS_ACCEPTED = "ACCEPTED";
     public static final String STATUS_DECLINED = "DECLINED";
     public static final String STATUS_CANCELLED = "CANCELLED";
+    public static final Duration DEFAULT_EXPIRATION = Duration.ofDays(7);
 
     private final InvitationRepository invitationRepository;
     private final GroupRepository groupRepository;
     private final GroupMembershipRepository membershipRepository;
+    private final UserDirectoryClient userDirectoryClient;
+    private final Duration invitationExpiration;
+    private final boolean verifyInviteeExists;
+    private final Clock clock;
+    private final TransactionTemplate readTransactionTemplate;
+    private final TransactionTemplate writeTransactionTemplate;
 
-    public InvitationService(InvitationRepository invitationRepository,
+    @Autowired
+    public InvitationService(
+            InvitationRepository invitationRepository,
+            GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            UserDirectoryClient userDirectoryClient,
+            @Value("${circleup.invitations.expiration:7d}") Duration invitationExpiration,
+            @Value("${circleup.invitations.verify-invitee-exists:false}") boolean verifyInviteeExists,
+            PlatformTransactionManager transactionManager) {
+        this(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                userDirectoryClient,
+                invitationExpiration,
+                verifyInviteeExists,
+                Clock.systemUTC(),
+                transactionManager);
+    }
+
+    public InvitationService(
+            InvitationRepository invitationRepository,
             GroupRepository groupRepository,
             GroupMembershipRepository membershipRepository) {
+        this(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                null,
+                DEFAULT_EXPIRATION,
+                false,
+                Clock.systemUTC(),
+                null);
+    }
+
+    InvitationService(
+            InvitationRepository invitationRepository,
+            GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            UserDirectoryClient userDirectoryClient,
+            Duration invitationExpiration,
+            boolean verifyInviteeExists,
+            Clock clock) {
+        this(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                userDirectoryClient,
+                invitationExpiration,
+                verifyInviteeExists,
+                clock,
+                null);
+    }
+
+    InvitationService(
+            InvitationRepository invitationRepository,
+            GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            UserDirectoryClient userDirectoryClient,
+            Duration invitationExpiration,
+            boolean verifyInviteeExists,
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
         this.invitationRepository = invitationRepository;
         this.groupRepository = groupRepository;
         this.membershipRepository = membershipRepository;
+        this.userDirectoryClient = userDirectoryClient;
+        if (invitationExpiration == null || invitationExpiration.isZero() || invitationExpiration.isNegative()) {
+            throw new IllegalArgumentException("circleup.invitations.expiration must be a positive duration");
+        }
+        this.invitationExpiration = invitationExpiration;
+        this.verifyInviteeExists = verifyInviteeExists;
+        this.clock = clock != null ? clock : Clock.systemUTC();
+        if (transactionManager != null) {
+            TransactionTemplate readTx = new TransactionTemplate(transactionManager);
+            readTx.setReadOnly(true);
+            this.readTransactionTemplate = readTx;
+            this.writeTransactionTemplate = new TransactionTemplate(transactionManager);
+        } else {
+            this.readTransactionTemplate = null;
+            this.writeTransactionTemplate = null;
+        }
     }
 
-    @Transactional
+    /**
+     * Creates an invitation without holding a pessimistic Group database lock across the
+     * optional external User Service HTTP check:
+     * <ol>
+     *   <li>Short read-only pre-check (group exists, caller is OWNER, group ACTIVE, no duplicates).</li>
+     *   <li>Optional external User Service lookup outside any DB transaction/lock.</li>
+     *   <li>Short write transaction acquiring the Group pessimistic write lock and re-verifying
+     *       every invariant before persisting the invitation.</li>
+     * </ol>
+     */
     public InvitationResponseDTO createInvitation(
             String groupId, InvitationCreateRequestDTO request, String authenticatedUserId) {
-        Group group = groupRepository.findByIdForUpdate(groupId)
-                .orElseThrow(() -> new GroupNotFoundException(groupId));
+        String inviteeUserId = request.inviteeUserId().trim();
 
+        // Phase 1: short read-only pre-check when external HTTP validation is enabled
+        // (avoids calling User Service for unauthorized callers, archived groups, or obvious duplicates)
+        if (verifyInviteeExists) {
+            executeReadOnly(() -> {
+                Group group = requireGroup(groupId);
+                validateCreatePreconditions(group, inviteeUserId, authenticatedUserId);
+                return null;
+            });
+
+            // Phase 2: external HTTP validation strictly outside any DB transaction or lock
+            if (userDirectoryClient == null || !userDirectoryClient.userExists(inviteeUserId)) {
+                throw new IllegalArgumentException("Invitee user does not exist: " + inviteeUserId);
+            }
+        }
+
+        // Phase 3: short write transaction with pessimistic Group lock and full re-verification
+        return executeWrite(() -> {
+            Group group = groupRepository.findByIdForUpdate(groupId)
+                    .orElseThrow(() -> new GroupNotFoundException(groupId));
+            validateCreatePreconditions(group, inviteeUserId, authenticatedUserId);
+
+            Instant now = Instant.now(clock);
+            Invitation invitation = new Invitation();
+            invitation.setInvitationId(UUID.randomUUID().toString());
+            invitation.setGroupId(groupId);
+            invitation.setInviteeUserId(inviteeUserId);
+            invitation.setInvitedByUserId(authenticatedUserId);
+            invitation.setStatus(STATUS_PENDING);
+            invitation.setCreatedAt(now);
+            invitation.setUpdatedAt(now);
+            invitation.setExpiresAt(now.plus(invitationExpiration));
+            return toResponse(invitationRepository.save(invitation));
+        });
+    }
+
+    private void validateCreatePreconditions(Group group, String inviteeUserId, String authenticatedUserId) {
+        String groupId = group.getGroupId();
         if (!isOwner(groupId, authenticatedUserId)) {
             throw new GroupOperationForbiddenException(
                     "Only a group owner may invite members");
@@ -60,8 +196,6 @@ public class InvitationService {
         if (GroupService.STATUS_ARCHIVED.equals(group.getStatus())) {
             throw new GroupArchivedException(groupId);
         }
-
-        String inviteeUserId = request.inviteeUserId().trim();
         membershipRepository.findByGroupIdAndUserId(groupId, inviteeUserId)
                 .ifPresent(existing -> {
                     throw new DuplicateInvitationException("User is already a member of this group");
@@ -71,17 +205,25 @@ public class InvitationService {
                     throw new DuplicateInvitationException(
                             "A pending invitation already exists for this user and group");
                 });
+    }
 
-        Instant now = Instant.now();
-        Invitation invitation = new Invitation();
-        invitation.setInvitationId(UUID.randomUUID().toString());
-        invitation.setGroupId(groupId);
-        invitation.setInviteeUserId(inviteeUserId);
-        invitation.setInvitedByUserId(authenticatedUserId);
-        invitation.setStatus(STATUS_PENDING);
-        invitation.setCreatedAt(now);
-        invitation.setUpdatedAt(now);
-        return toResponse(invitationRepository.save(invitation));
+    private Group requireGroup(String groupId) {
+        return groupRepository.findById(groupId)
+                .orElseThrow(() -> new GroupNotFoundException(groupId));
+    }
+
+    private <T> T executeReadOnly(Supplier<T> action) {
+        if (readTransactionTemplate == null) {
+            return action.get();
+        }
+        return readTransactionTemplate.execute(status -> action.get());
+    }
+
+    private <T> T executeWrite(Supplier<T> action) {
+        if (writeTransactionTemplate == null) {
+            return action.get();
+        }
+        return writeTransactionTemplate.execute(status -> action.get());
     }
 
     @Transactional(readOnly = true)
@@ -119,6 +261,10 @@ public class InvitationService {
         Group group = ctx.group();
 
         requireInviteeAndPending(invitation, authenticatedUserId);
+        Instant now = Instant.now(clock);
+        if (invitation.getExpiresAt() != null && !invitation.getExpiresAt().isAfter(now)) {
+            throw new InvalidInvitationStateException("Invitation has expired");
+        }
         if (GroupService.STATUS_ARCHIVED.equals(group.getStatus())) {
             throw new GroupArchivedException(group.getGroupId());
         }
@@ -127,7 +273,6 @@ public class InvitationService {
             throw new DuplicateInvitationException("User is already a member of this group");
         }
 
-        Instant now = Instant.now();
         GroupMembership membership = new GroupMembership();
         membership.setMembershipId(UUID.randomUUID().toString());
         membership.setGroupId(invitation.getGroupId());
@@ -148,7 +293,7 @@ public class InvitationService {
         requireInviteeAndPending(invitation, authenticatedUserId);
 
         invitation.setStatus(STATUS_DECLINED);
-        invitation.setUpdatedAt(Instant.now());
+        invitation.setUpdatedAt(Instant.now(clock));
         return toResponse(invitationRepository.save(invitation));
     }
 
@@ -165,7 +310,7 @@ public class InvitationService {
         }
 
         invitation.setStatus(STATUS_CANCELLED);
-        invitation.setUpdatedAt(Instant.now());
+        invitation.setUpdatedAt(Instant.now(clock));
         return toResponse(invitationRepository.save(invitation));
     }
 
@@ -221,6 +366,7 @@ public class InvitationService {
                 invitation.getInvitedByUserId(),
                 invitation.getStatus(),
                 invitation.getCreatedAt(),
-                invitation.getUpdatedAt());
+                invitation.getUpdatedAt(),
+                invitation.getExpiresAt());
     }
 }
