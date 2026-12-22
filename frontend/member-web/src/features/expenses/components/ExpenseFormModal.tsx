@@ -5,8 +5,10 @@ import {
   type ExpenseMemberOption,
   type ExpenseRequest,
   type ExpenseResponse,
+  type GroupSummaryOption,
   type SplitType,
 } from '../types/expense';
+import { formatMemberFallbackLabel } from '../api/expenseApi';
 import {
   computeEqualSplitPreview,
   formatBasisPointsAsPercent,
@@ -28,6 +30,8 @@ interface ExpenseFormModalProps {
   isOpen: boolean;
   mode: 'create' | 'edit';
   initialGroupId: string;
+  groupName?: string;
+  groups?: readonly GroupSummaryOption[];
   currentUserId?: string;
   members?: readonly ExpenseMemberOption[];
   initialExpense: ExpenseResponse | null;
@@ -35,6 +39,7 @@ interface ExpenseFormModalProps {
   loadError: string | null;
   submitError: string | null;
   isSubmitting: boolean;
+  onGroupChange?: (groupId: string) => void;
   onClose: () => void;
   onSubmit: (payload: ExpenseRequest) => Promise<void> | void;
 }
@@ -161,11 +166,14 @@ function buildInitialValues(
 interface ExpenseFormBodyProps {
   mode: 'create' | 'edit';
   initialGroupId: string;
+  groupName?: string;
+  groups?: readonly GroupSummaryOption[];
   currentUserId?: string;
   members?: readonly ExpenseMemberOption[];
   initialExpense: ExpenseResponse | null;
   submitError: string | null;
   isSubmitting: boolean;
+  onGroupChange?: (groupId: string) => void;
   onClose: () => void;
   onSubmit: (payload: ExpenseRequest) => Promise<void> | void;
 }
@@ -173,11 +181,14 @@ interface ExpenseFormBodyProps {
 function ExpenseFormBody({
   mode,
   initialGroupId,
+  groupName,
+  groups,
   currentUserId,
   members,
   initialExpense,
   submitError,
   isSubmitting,
+  onGroupChange,
   onClose,
   onSubmit,
 }: ExpenseFormBodyProps) {
@@ -300,8 +311,17 @@ function ExpenseFormBody({
   }
 
   const hasMemberOptions = Boolean(members && members.length > 0);
+  const hasGroupChoices = Boolean(groups && groups.length > 0);
+  const resolvedGroupName =
+    groupName?.trim() ||
+    groups?.find((g) => g.groupId === values.groupId)?.name?.trim() ||
+    '';
   const isAmountSplit =
     values.splitType === 'FIXED' || values.splitType === 'CUSTOM';
+
+  function memberOptionLabel(member: ExpenseMemberOption): string {
+    return member.label?.trim() || member.email?.trim() || formatMemberFallbackLabel(member.id);
+  }
 
   return (
     <form onSubmit={handleFormSubmit} noValidate>
@@ -318,22 +338,49 @@ function ExpenseFormBody({
       <div className="cu-expenses-form-grid">
         <div className="cu-expenses-field cu-expenses-form-full">
           <label className="cu-expenses-label" htmlFor="expense-group-id">
-            Group ID<span className="cu-expenses-required">*</span>
+            Group<span className="cu-expenses-required">*</span>
           </label>
-          <input
-            id="expense-group-id"
-            type="text"
-            className={`cu-expenses-input cu-mono${errors.groupId ? ' cu-expenses-input--error' : ''}`}
-            value={values.groupId}
-            onChange={(e) =>
-              updateValues((prev) => ({ ...prev, groupId: e.target.value }))
-            }
-            placeholder="Group UUID"
-            disabled={mode === 'edit' || isSubmitting}
-          />
+          {mode === 'edit' ? (
+            <input
+              id="expense-group-id"
+              type="text"
+              className="cu-expenses-input"
+              value={resolvedGroupName || 'Selected group'}
+              disabled
+            />
+          ) : hasGroupChoices ? (
+            <select
+              id="expense-group-id"
+              className={`cu-expenses-select${errors.groupId ? ' cu-expenses-input--error' : ''}`}
+              value={values.groupId}
+              onChange={(e) => {
+                const nextGroupId = e.target.value;
+                updateValues((prev) => ({ ...prev, groupId: nextGroupId }));
+                onGroupChange?.(nextGroupId);
+              }}
+              disabled={isSubmitting}
+            >
+              <option value="">Select a group</option>
+              {groups?.map((group) => (
+                <option key={group.groupId} value={group.groupId}>
+                  {group.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id="expense-group-id"
+              type="text"
+              className={`cu-expenses-input${errors.groupId ? ' cu-expenses-input--error' : ''}`}
+              value={resolvedGroupName || (values.groupId ? 'Selected group' : '')}
+              placeholder="Select a group from the Expenses page"
+              readOnly
+              disabled={isSubmitting}
+            />
+          )}
           {mode === 'edit' && (
             <p className="cu-expenses-hint">
-              Group ID cannot be changed when editing an existing expense.
+              Group cannot be changed when editing an existing expense.
             </p>
           )}
           {errors.groupId && (
@@ -414,42 +461,31 @@ function ExpenseFormBody({
           <label className="cu-expenses-label" htmlFor="expense-paid-by">
             Paid By User<span className="cu-expenses-required">*</span>
           </label>
-          {hasMemberOptions ? (
-            <select
-              id="expense-paid-by"
-              className={`cu-expenses-select${errors.paidByUserId ? ' cu-expenses-input--error' : ''}`}
-              value={values.paidByUserId}
-              onChange={(e) =>
-                updateValues((prev) => ({
-                  ...prev,
-                  paidByUserId: e.target.value,
-                }))
-              }
-              disabled={isSubmitting}
-            >
-              <option value="">Select member who paid</option>
-              {members?.map((member) => (
-                <option key={member.id} value={member.id}>
-                  {member.label || member.email || member.id}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              id="expense-paid-by"
-              type="text"
-              className={`cu-expenses-input cu-mono${errors.paidByUserId ? ' cu-expenses-input--error' : ''}`}
-              value={values.paidByUserId}
-              onChange={(e) =>
-                updateValues((prev) => ({
-                  ...prev,
-                  paidByUserId: e.target.value,
-                }))
-              }
-              placeholder="Payer User UUID"
-              disabled={isSubmitting}
-            />
-          )}
+          <select
+            id="expense-paid-by"
+            className={`cu-expenses-select${errors.paidByUserId ? ' cu-expenses-input--error' : ''}`}
+            value={hasMemberOptions ? values.paidByUserId : ''}
+            onChange={(e) =>
+              updateValues((prev) => ({
+                ...prev,
+                paidByUserId: e.target.value,
+              }))
+            }
+            disabled={isSubmitting || !hasMemberOptions}
+          >
+            <option value="">
+              {!values.groupId
+                ? 'Select a group first'
+                : !hasMemberOptions
+                  ? 'Loading group members...'
+                  : 'Select member who paid'}
+            </option>
+            {members?.map((member) => (
+              <option key={member.id} value={member.id}>
+                {memberOptionLabel(member)}
+              </option>
+            ))}
+          </select>
           {errors.paidByUserId && (
             <p className="cu-expenses-error-text" role="alert">
               {errors.paidByUserId}
@@ -540,44 +576,44 @@ function ExpenseFormBody({
                     >
                       Participant {index + 1}
                     </label>
-                    {hasMemberOptions ? (
-                      <select
-                        id={`participant-user-${row.rowKey}`}
-                        className={`cu-expenses-select${rowError.userId ? ' cu-expenses-input--error' : ''}`}
-                        value={row.userId}
-                        onChange={(e) =>
-                          handleParticipantChange(
-                            row.rowKey,
-                            'userId',
-                            e.target.value,
-                          )
-                        }
-                        disabled={isSubmitting}
-                      >
-                        <option value="">Select member</option>
-                        {members?.map((member) => (
-                          <option key={member.id} value={member.id}>
-                            {member.label || member.email || member.id}
+                    <select
+                      id={`participant-user-${row.rowKey}`}
+                      className={`cu-expenses-select${rowError.userId ? ' cu-expenses-input--error' : ''}`}
+                      value={hasMemberOptions ? row.userId : ''}
+                      onChange={(e) =>
+                        handleParticipantChange(
+                          row.rowKey,
+                          'userId',
+                          e.target.value,
+                        )
+                      }
+                      disabled={isSubmitting || !hasMemberOptions}
+                    >
+                      <option value="">
+                        {!values.groupId
+                          ? 'Select a group first'
+                          : !hasMemberOptions
+                            ? 'Loading group members...'
+                            : 'Select member'}
+                      </option>
+                      {members?.map((member) => {
+                        const selectedElsewhere = values.participants.some(
+                          (other) =>
+                            other.rowKey !== row.rowKey &&
+                            other.userId.trim().toLowerCase() ===
+                              member.id.toLowerCase(),
+                        );
+                        return (
+                          <option
+                            key={member.id}
+                            value={member.id}
+                            disabled={selectedElsewhere}
+                          >
+                            {memberOptionLabel(member)}
                           </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id={`participant-user-${row.rowKey}`}
-                        type="text"
-                        className={`cu-expenses-input cu-mono${rowError.userId ? ' cu-expenses-input--error' : ''}`}
-                        value={row.userId}
-                        onChange={(e) =>
-                          handleParticipantChange(
-                            row.rowKey,
-                            'userId',
-                            e.target.value,
-                          )
-                        }
-                        placeholder="Participant User UUID"
-                        disabled={isSubmitting}
-                      />
-                    )}
+                        );
+                      })}
+                    </select>
                     {rowError.userId && (
                       <p className="cu-expenses-error-text" role="alert">
                         {rowError.userId}
@@ -775,6 +811,8 @@ export function ExpenseFormModal({
   isOpen,
   mode,
   initialGroupId,
+  groupName,
+  groups,
   currentUserId,
   members,
   initialExpense,
@@ -782,6 +820,7 @@ export function ExpenseFormModal({
   loadError,
   submitError,
   isSubmitting,
+  onGroupChange,
   onClose,
   onSubmit,
 }: ExpenseFormModalProps) {
@@ -840,11 +879,14 @@ export function ExpenseFormModal({
             key={bodyKey}
             mode={mode}
             initialGroupId={initialGroupId}
+            groupName={groupName}
+            groups={groups}
             currentUserId={currentUserId}
             members={members}
             initialExpense={initialExpense}
             submitError={submitError}
             isSubmitting={isSubmitting}
+            onGroupChange={onGroupChange}
             onClose={onClose}
             onSubmit={onSubmit}
           />

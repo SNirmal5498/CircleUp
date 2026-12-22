@@ -1,14 +1,47 @@
 import { useEffect, useState } from 'react';
-import { fetchUserProfile } from '../../profile/api/profileApi';
+import { fetchUsersBatch } from '../../profile/api/profileApi';
 import type { UserProfile } from '../../profile/types';
 
-const profileCache = new Map<string, UserProfile | null>();
-const inFlightRequests = new Map<string, Promise<UserProfile | null>>();
+export interface MemberProfileInfo {
+  userId: string;
+  fullName: string;
+  email: string;
+  profileImage?: string | null;
+}
+
+const profileCache = new Map<string, MemberProfileInfo | null>();
+const inFlightBatchIds = new Set<string>();
+let inFlightBatchPromise: Promise<void> | null = null;
 
 /** Clears cached member profiles (used by unit tests). */
 export function clearMemberProfileCache(): void {
   profileCache.clear();
-  inFlightRequests.clear();
+  inFlightBatchIds.clear();
+  inFlightBatchPromise = null;
+}
+
+/**
+ * Formats a member's display name, disambiguating duplicate names with email:
+ * `Nirmal` when unique, `Nirmal (nirmal@gmail.com)` when duplicated.
+ */
+export function formatMemberDisplayName(
+  userId: string,
+  profiles: Record<string, MemberProfileInfo | UserProfile | null | undefined>,
+): string {
+  const profile = profiles[userId];
+  const name = profile?.fullName?.trim() ?? '';
+  const email = profile?.email?.trim() ?? '';
+  if (!name) {
+    return email || formatMemberFallback(userId);
+  }
+  const lower = name.toLowerCase();
+  const duplicateCount = Object.values(profiles).filter(
+    (entry) => entry?.fullName?.trim().toLowerCase() === lower,
+  ).length;
+  if (duplicateCount > 1 && email) {
+    return `${name} (${email})`;
+  }
+  return name;
 }
 
 /**
@@ -47,41 +80,60 @@ export function getMemberInitials(
   return null;
 }
 
-async function resolveProfile(userId: string): Promise<UserProfile | null> {
-  if (profileCache.has(userId)) {
-    return profileCache.get(userId) ?? null;
+async function resolveProfilesBatch(userIds: string[]): Promise<void> {
+  const unresolved = userIds.filter(
+    (id) => !profileCache.has(id) && !inFlightBatchIds.has(id),
+  );
+  if (unresolved.length === 0) {
+    if (inFlightBatchPromise) {
+      await inFlightBatchPromise;
+    }
+    return;
   }
 
-  const existing = inFlightRequests.get(userId);
-  if (existing) {
-    return existing;
+  for (const id of unresolved) {
+    inFlightBatchIds.add(id);
   }
 
-  const request = fetchUserProfile(userId)
-    .then((profile) => {
-      const normalized = profile && profile.userId ? profile : null;
-      profileCache.set(userId, normalized);
-      return normalized;
+  const batchPromise = fetchUsersBatch(unresolved)
+    .then((results) => {
+      const foundIds = new Set<string>();
+      for (const user of results) {
+        if (user && user.userId) {
+          profileCache.set(user.userId, user);
+          foundIds.add(user.userId);
+        }
+      }
+      for (const id of unresolved) {
+        if (!foundIds.has(id)) {
+          profileCache.set(id, null);
+        }
+      }
     })
     .catch(() => {
-      // Cache failed lookups as null for this session so we don't retry-loop on 404/error.
-      profileCache.set(userId, null);
-      return null;
+      for (const id of unresolved) {
+        profileCache.set(id, null);
+      }
     })
     .finally(() => {
-      inFlightRequests.delete(userId);
+      for (const id of unresolved) {
+        inFlightBatchIds.delete(id);
+      }
+      if (inFlightBatchPromise === batchPromise) {
+        inFlightBatchPromise = null;
+      }
     });
 
-  inFlightRequests.set(userId, request);
-  return request;
+  inFlightBatchPromise = batchPromise;
+  await batchPromise;
 }
 
 /**
- * Resolves unique member UUIDs to User Service profiles via GET /api/users/{userId}
- * with in-memory caching and in-flight request deduplication.
+ * Resolves unique member UUIDs to User Service profiles via batched POST /api/users/batch
+ * with in-memory caching and deduplication (zero N+1 requests).
  */
 export function useMemberProfiles(userIds: string[]): {
-  profiles: Record<string, UserProfile | null>;
+  profiles: Record<string, MemberProfileInfo | null>;
   loading: boolean;
 } {
   const uniqueIds = Array.from(new Set(userIds.filter((id) => id.trim().length > 0)));
@@ -99,7 +151,7 @@ export function useMemberProfiles(userIds: string[]): {
     }
 
     let cancelled = false;
-    void Promise.all(unresolved.map((id) => resolveProfile(id))).then(() => {
+    void resolveProfilesBatch(unresolved).then(() => {
       if (!cancelled) {
         setVersion((v) => v + 1);
       }
@@ -110,7 +162,7 @@ export function useMemberProfiles(userIds: string[]): {
     };
   }, [key]);
 
-  const profiles: Record<string, UserProfile | null> = {};
+  const profiles: Record<string, MemberProfileInfo | null> = {};
   for (const id of uniqueIds) {
     profiles[id] = profileCache.get(id) ?? null;
   }

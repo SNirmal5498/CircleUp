@@ -32,4 +32,18 @@ public interface MediaStorageClient {
 	 * Deletes an object from the configured bucket using the internal endpoint.
 	 */
 	void deleteObject(String objectKey);
+
+	/**
+	 * Uploads raw bytes directly to the configured bucket using the internal endpoint.
+	 */
+	default void putObject(String objectKey, byte[] data, String contentType) {
+		throw new UnsupportedOperationException("putObject is not implemented by this storage client");
+	}
+
+	/**
+	 * Reads raw bytes for an existing object from the configured bucket, or empty if absent.
+	 */
+	default Optional<byte[]> getObjectBytes(String objectKey) {
+		return Optional.empty();
+	}
 }

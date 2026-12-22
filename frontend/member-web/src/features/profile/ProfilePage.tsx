@@ -8,6 +8,8 @@ import {
   fetchCurrentUserProfile,
   updateUserProfile,
 } from './api/profileApi';
+import { ChangePasswordCard } from './components/ChangePasswordCard';
+import { EmailVerificationNotice } from './components/EmailVerificationNotice';
 import { ProfileEditForm } from './components/ProfileEditForm';
 import { ProfileView } from './components/ProfileView';
 import type { UserProfile, UserProfileUpdateRequest } from './types';
@@ -71,9 +73,17 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
   const [reloadTick, setReloadTick] = useState(0);
 
   const [editing, setEditing] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ title: string; message: string } | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string>('');
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
 
   useEffect(() => {
     if (!userId || userId.trim().length === 0) {
@@ -250,7 +260,8 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
     if (Object.keys(request).length === 0) {
       setEditing(false);
       setSaveError('');
-      setNotice({ title: 'No changes made', message: 'Your profile is already up to date.' });
+      setNotice(null);
+      setToastMessage('No changes made');
       return;
     }
 
@@ -262,7 +273,7 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
       const updated = await updateUserProfile(profile.userId, request);
       setProfile(updated);
       setEditing(false);
-      setNotice({ title: 'Profile saved', message: 'Your changes were stored successfully.' });
+      setToastMessage('Profile saved');
     } catch (error) {
       setSaveError(formatProfileError(error, 'Unable to save profile.'));
     } finally {
@@ -318,8 +329,16 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
     <div>
       <PageHeader title="My Profile" subtitle="Manage your CircleUp member profile." />
 
+      <EmailVerificationNotice email={profile.email} />
+
       {notice ? (
         <StatusNotice title={notice.title} message={notice.message} />
+      ) : null}
+
+      {toastMessage ? (
+        <div className="cu-toast" role="status" aria-live="polite">
+          {toastMessage}
+        </div>
       ) : null}
 
       {saveError ? (
@@ -342,10 +361,45 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
           onEdit={() => {
             setNotice(null);
             setSaveError('');
+            setShowChangePassword(false);
             setEditing(true);
+          }}
+          onChangePassword={() => {
+            setNotice(null);
+            setSaveError('');
+            setShowChangePassword((open) => !open);
           }}
         />
       )}
+
+      {showChangePassword ? (
+        <div
+          id="profile-security-section"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Password"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setShowChangePassword(false);
+            }
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            backgroundColor: 'rgba(15, 23, 42, 0.45)',
+            backdropFilter: 'blur(2px)',
+          }}
+        >
+          <div style={{ width: '100%', maxWidth: '460px' }}>
+            <ChangePasswordCard onClose={() => setShowChangePassword(false)} />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

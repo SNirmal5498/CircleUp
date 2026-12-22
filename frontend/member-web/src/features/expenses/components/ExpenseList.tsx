@@ -1,3 +1,4 @@
+import { formatMemberFallbackLabel } from '../api/expenseApi';
 import type { ExpenseMemberOption, ExpenseResponse, SplitType } from '../types/expense';
 import { formatApiAmountAsRupees } from '../utils/money';
 
@@ -32,7 +33,7 @@ function formatUserDisplay(
   if (member?.email) {
     return member.email;
   }
-  return userId;
+  return formatMemberFallbackLabel(userId);
 }
 
 export function ExpenseList({
@@ -60,7 +61,7 @@ export function ExpenseList({
       <div className="cu-card cu-expenses-empty">
         <h2 style={{ margin: 0, fontSize: '1.125rem' }}>No group selected</h2>
         <p className="cu-muted" style={{ margin: 0, maxWidth: '46ch' }}>
-          Enter a Group UUID above (or open this page from a group context) to view and manage expenses.
+          Select a group from the dropdown above to view and manage expenses.
         </p>
       </div>
     );

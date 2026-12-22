@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BellIcon,
@@ -7,7 +7,6 @@ import {
   CloseIcon,
   HomeIcon,
   ImageIcon,
-  LayoutGridIcon,
   LogOutIcon,
   MailIcon,
   MapPinIcon,
@@ -17,16 +16,19 @@ import {
   UsersIcon,
   WalletIcon,
 } from '../../shared/components/Icons';
+import { ThemeSwitcher } from '../../shared/components/ThemeSwitcher';
 import { useAuth } from '../providers/authContext';
-import { REGISTERED_NAV_ITEMS, UPCOMING_NAV_GROUPS, type NavIconKey } from './navItems';
+import {
+  MOBILE_NAV_ITEMS,
+  REGISTERED_NAV_ITEMS,
+  UPCOMING_NAV_GROUPS,
+  type NavIconKey,
+} from './navItems';
 
-function renderNavIcon(icon: NavIconKey) {
-  const size = 17;
+function renderNavIcon(icon: NavIconKey, size = 17) {
   switch (icon) {
     case 'home':
       return <HomeIcon size={size} />;
-    case 'workspace':
-      return <LayoutGridIcon size={size} />;
     case 'profile':
       return <UserIcon size={size} />;
     case 'groups':
@@ -58,9 +60,8 @@ function getPageTitle(pathname: string): string {
   switch (pathname) {
     case '/':
     case '/dashboard':
-      return 'Dashboard';
     case '/workspace':
-      return 'Member Workspace';
+      return 'Home';
     case '/profile':
       return 'Profile';
     case '/groups':
@@ -86,11 +87,25 @@ export function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   const pageTitle = getPageTitle(location.pathname);
 
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [userMenuOpen]);
+
   function handleSignOut() {
     setDrawerOpen(false);
+    setUserMenuOpen(false);
     void logout().finally(() => {
       navigate('/login', { replace: true });
     });
@@ -113,12 +128,11 @@ export function AppLayout() {
         aria-label="Primary navigation"
       >
         <div className="cu-sidebar-header">
-          <Link to="/dashboard" className="cu-brand" onClick={closeDrawer}>
+          <Link to="/dashboard" className="cu-brand cu-brand--inverse" onClick={closeDrawer}>
             <span className="cu-brand-mark">
               <BrandMarkIcon size={17} />
             </span>
             <span>CircleUp</span>
-            <span className="cu-badge cu-badge--primary">Member</span>
           </Link>
           <button
             type="button"
@@ -132,15 +146,16 @@ export function AppLayout() {
 
         <nav className="cu-nav">
           <div className="cu-nav-group">
-            <div className="cu-nav-section">Overview</div>
             {REGISTERED_NAV_ITEMS.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === '/'}
+                end={item.to === '/dashboard'}
                 onClick={closeDrawer}
                 className={({ isActive }) =>
-                  isActive ? 'cu-nav-link cu-nav-link--active' : 'cu-nav-link'
+                  isActive || (item.to === '/dashboard' && location.pathname === '/workspace')
+                    ? 'cu-nav-link cu-nav-link--active'
+                    : 'cu-nav-link'
                 }
               >
                 {renderNavIcon(item.icon)}
@@ -163,7 +178,6 @@ export function AppLayout() {
                     {renderNavIcon(item.icon)}
                     <span>{item.label}</span>
                   </span>
-                  <span className="cu-badge">Soon</span>
                 </span>
               ))}
             </div>
@@ -172,7 +186,7 @@ export function AppLayout() {
 
         {isAuthenticated && user && (
           <div className="cu-sidebar-footer">
-            <div className="cu-user-pill">
+            <Link to="/profile" className="cu-user-pill cu-user-pill--link" onClick={closeDrawer}>
               <span className="cu-user-avatar" aria-hidden="true">
                 {getUserInitial(user.email)}
               </span>
@@ -180,18 +194,9 @@ export function AppLayout() {
                 <span className="cu-user-email" title={user.email}>
                   {user.email}
                 </span>
-                <span className="cu-user-role">Member account</span>
+                <span className="cu-user-role">Member profile</span>
               </div>
-            </div>
-            <button
-              type="button"
-              className="cu-btn cu-btn--ghost cu-btn--block"
-              onClick={handleSignOut}
-              style={{ justifyContent: 'flex-start' }}
-            >
-              <LogOutIcon size={16} />
-              <span>Sign Out</span>
-            </button>
+            </Link>
           </div>
         )}
       </aside>
@@ -218,18 +223,48 @@ export function AppLayout() {
           </div>
 
           <div className="cu-topbar-actions">
+            <ThemeSwitcher />
             {isAuthenticated && user ? (
-              <>
-                <span className="cu-topbar-user" title={user.email}>
+              <div className="cu-user-menu" ref={userMenuRef}>
+                <button
+                  type="button"
+                  className="cu-user-menu-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={userMenuOpen}
+                  aria-label="Account menu"
+                  onClick={() => setUserMenuOpen((open) => !open)}
+                >
                   <span className="cu-user-avatar cu-user-avatar--sm" aria-hidden="true">
                     {getUserInitial(user.email)}
                   </span>
                   <span className="cu-topbar-user-email">{user.email}</span>
-                </span>
-                <button type="button" className="cu-btn cu-btn--sm" onClick={handleSignOut}>
-                  Sign Out
                 </button>
-              </>
+                {userMenuOpen ? (
+                  <div className="cu-user-menu-popover" role="menu">
+                    <div className="cu-user-menu-header">
+                      <span className="cu-user-menu-email">{user.email}</span>
+                    </div>
+                    <Link
+                      to="/profile"
+                      role="menuitem"
+                      className="cu-user-menu-item"
+                      onClick={() => setUserMenuOpen(false)}
+                    >
+                      <UserIcon size={16} />
+                      <span>Profile</span>
+                    </Link>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cu-user-menu-item cu-user-menu-item--danger"
+                      onClick={handleSignOut}
+                    >
+                      <LogOutIcon size={16} />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             ) : (
               <>
                 <Link to="/login" className="cu-btn cu-btn--ghost cu-btn--sm">
@@ -243,9 +278,30 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="cu-content">
+        <main className="cu-content cu-content--with-bottom-nav">
           <Outlet />
         </main>
+
+        {isAuthenticated && (
+          <nav className="cu-bottom-nav" aria-label="Mobile navigation">
+            {MOBILE_NAV_ITEMS.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/dashboard'}
+                aria-label={`${item.label} mobile`}
+                className={({ isActive }) =>
+                  isActive || (item.to === '/dashboard' && location.pathname === '/workspace')
+                    ? 'cu-bottom-nav-link cu-bottom-nav-link--active'
+                    : 'cu-bottom-nav-link'
+                }
+              >
+                {renderNavIcon(item.icon, 20)}
+                <span>{item.label}</span>
+              </NavLink>
+            ))}
+          </nav>
+        )}
       </div>
     </div>
   );

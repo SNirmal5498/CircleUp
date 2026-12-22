@@ -1,6 +1,5 @@
 export type NavIconKey =
   | 'home'
-  | 'workspace'
   | 'profile'
   | 'groups'
   | 'invitations'
@@ -28,25 +27,27 @@ export interface UpcomingNavGroup {
 }
 
 export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
-  { label: 'Dashboard', to: '/dashboard', icon: 'home' },
-  { label: 'Member Workspace', to: '/workspace', icon: 'workspace' },
-  { label: 'Profile', to: '/profile', icon: 'profile' },
+  { label: 'Home', to: '/dashboard', icon: 'home' },
   { label: 'Groups', to: '/groups', icon: 'groups' },
   { label: 'Invitations', to: '/invitations', icon: 'invitations' },
+  { label: 'Media', to: '/media', icon: 'media' },
+  { label: 'Expenses', to: '/expenses', icon: 'expenses' },
+  { label: 'Profile', to: '/profile', icon: 'profile' },
+];
+
+export const MOBILE_NAV_ITEMS: RegisteredNavItem[] = [
+  { label: 'Home', to: '/dashboard', icon: 'home' },
+  { label: 'Groups', to: '/groups', icon: 'groups' },
+  { label: 'Invites', to: '/invitations', icon: 'invitations' },
   { label: 'Media', to: '/media', icon: 'media' },
   { label: 'Expenses', to: '/expenses', icon: 'expenses' },
 ];
 
 export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [
   {
-    section: 'Social',
+    section: 'Coming soon',
     items: [
       { label: 'Events', icon: 'events' },
-    ],
-  },
-  {
-    section: 'Shared Life',
-    items: [
       { label: 'Location', icon: 'location' },
       { label: 'Notifications', icon: 'notifications' },
       { label: 'Calls', icon: 'calls' },

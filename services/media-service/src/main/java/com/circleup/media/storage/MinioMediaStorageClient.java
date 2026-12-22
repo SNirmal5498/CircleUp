@@ -1,8 +1,10 @@
 package com.circleup.media.storage;
 
 import com.circleup.media.config.MinioProperties;
+import io.minio.GetObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
+import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
@@ -10,6 +12,8 @@ import io.minio.errors.ErrorResponseException;
 import io.minio.http.Method;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -154,6 +158,55 @@ public class MinioMediaStorageClient implements MediaStorageClient {
 			throw ex;
 		} catch (Exception ex) {
 			throw new MediaStorageUnavailableException("Failed to delete object from MinIO.", ex);
+		}
+	}
+
+	@Override
+	public void putObject(String objectKey, byte[] data, String contentType) {
+		validateObjectKey(objectKey);
+		Objects.requireNonNull(data, "data must not be null");
+		ensureConfigured();
+
+		try (ByteArrayInputStream stream = new ByteArrayInputStream(data)) {
+			MinioClient internalClient = clientProvider.getInternalClient();
+			internalClient.putObject(
+					PutObjectArgs.builder()
+							.bucket(minioProperties.getBucket())
+							.object(objectKey)
+							.stream(stream, data.length, -1)
+							.contentType(contentType != null && !contentType.isBlank()
+									? contentType
+									: "application/octet-stream")
+							.build()
+			);
+		} catch (MediaStorageUnavailableException ex) {
+			throw ex;
+		} catch (Exception ex) {
+			throw new MediaStorageUnavailableException("Failed to upload object to MinIO.", ex);
+		}
+	}
+
+	@Override
+	public Optional<byte[]> getObjectBytes(String objectKey) {
+		validateObjectKey(objectKey);
+		ensureConfigured();
+
+		try (InputStream stream = clientProvider.getInternalClient().getObject(
+				GetObjectArgs.builder()
+						.bucket(minioProperties.getBucket())
+						.object(objectKey)
+						.build()
+		)) {
+			return Optional.of(stream.readAllBytes());
+		} catch (ErrorResponseException ex) {
+			if (isNotFoundError(ex)) {
+				return Optional.empty();
+			}
+			throw new MediaStorageUnavailableException("Failed to read object from MinIO.", ex);
+		} catch (MediaStorageUnavailableException ex) {
+			throw ex;
+		} catch (Exception ex) {
+			throw new MediaStorageUnavailableException("MinIO object storage is unavailable.", ex);
 		}
 	}
 

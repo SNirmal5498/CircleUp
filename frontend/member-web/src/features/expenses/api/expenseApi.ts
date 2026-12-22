@@ -16,13 +16,47 @@ import type {
 const EXPENSES_BASE_PATH = '/expenses';
 const GROUPS_BASE_PATH = '/groups';
 
+export interface MemberProfileSummary {
+  userId: string;
+  fullName?: string | null;
+  email?: string | null;
+}
+
+export function formatMemberFallbackLabel(userId: string): string {
+  void userId;
+  return 'Unknown Member';
+}
+
 export function mapGroupMembersToExpenseOptions(
   members: readonly GroupMemberRecord[],
+  profilesById?: Readonly<Record<string, MemberProfileSummary>>,
 ): ExpenseMemberOption[] {
-  return members.map((member) => ({
-    id: member.userId,
-    label: member.role ? `${member.userId} (${member.role})` : member.userId,
-  }));
+  const nameCounts = new Map<string, number>();
+  for (const member of members) {
+    const profile = profilesById?.[member.userId.toLowerCase()];
+    const name = profile?.fullName?.trim();
+    if (name) {
+      const key = name.toLowerCase();
+      nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+    }
+  }
+
+  return members.map((member) => {
+    const profile = profilesById?.[member.userId.toLowerCase()];
+    const name = profile?.fullName?.trim();
+    const email = profile?.email?.trim();
+    const isDuplicate = name ? (nameCounts.get(name.toLowerCase()) ?? 0) > 1 : false;
+    const displayName = name
+      ? isDuplicate && email
+        ? `${name} (${email})`
+        : name
+      : email || formatMemberFallbackLabel(member.userId);
+    return {
+      id: member.userId,
+      label: displayName,
+      email: email || undefined,
+    };
+  });
 }
 
 export const expenseApi = {

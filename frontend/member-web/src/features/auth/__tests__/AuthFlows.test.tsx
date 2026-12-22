@@ -83,7 +83,7 @@ describe('Member Web auth flows', () => {
       password: 'Password123!',
     });
     expect(tokenStorage.getAccessToken()).toBe('jwt-abc');
-    expect(screen.getAllByRole('button', { name: 'Sign Out' }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('button', { name: 'Account menu' })).toBeInTheDocument();
   });
 
   it('shows rate-limit error with Retry-After and correlation ID on login 429', async () => {
@@ -123,6 +123,9 @@ describe('Member Web auth flows', () => {
 
     renderApp(['/register']);
 
+    fireEvent.change(screen.getByLabelText('Full name'), {
+      target: { value: 'Taken User' },
+    });
     fireEvent.change(screen.getByLabelText('Email address'), {
       target: { value: 'taken@circleup.test' },
     });
@@ -160,6 +163,9 @@ describe('Member Web auth flows', () => {
 
     renderApp(['/register']);
 
+    fireEvent.change(screen.getByLabelText('Full name'), {
+      target: { value: 'New Member' },
+    });
     fireEvent.change(screen.getByLabelText('Email address'), {
       target: { value: 'new@circleup.test' },
     });
@@ -172,12 +178,13 @@ describe('Member Web auth flows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /check your email/i })).toBeInTheDocument();
+      expect(mockedAuthApi.register).toHaveBeenCalledWith({
+        fullName: 'New Member',
+        email: 'new@circleup.test',
+        password: 'StrongPass123!',
+      });
     });
-    expect(screen.getByText('new@circleup.test')).toBeInTheDocument();
     expect(tokenStorage.getAccessToken()).toBe('jwt-reg');
-
-    fireEvent.click(screen.getByRole('button', { name: /continue to circleup/i }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
     });
@@ -288,7 +295,10 @@ describe('Member Web auth flows', () => {
       user: { id: 'u-1', email: 'member@circleup.test', roles: ['ROLE_USER'] },
     });
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Sign Out' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    const signOutButtons = screen.getAllByRole('menuitem', { name: 'Sign Out' });
+    expect(signOutButtons).toHaveLength(1);
+    fireEvent.click(signOutButtons[0]);
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Sign in to CircleUp' })).toBeInTheDocument();

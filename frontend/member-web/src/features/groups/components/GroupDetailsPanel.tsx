@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarIcon, CheckCircleIcon, UserIcon } from '../../../shared/components/Icons';
+import { searchUsers, type UserSearchResult } from '../../profile/api/profileApi';
 import type { GroupDetails, GroupRole } from '../types';
 import {
+  formatMemberDisplayName,
   formatMemberFallback,
   getMemberInitials,
   useMemberProfiles,
@@ -64,7 +66,12 @@ export function GroupDetailsPanel({
   onInviteMember,
 }: GroupDetailsPanelProps) {
   const [confirmArchive, setConfirmArchive] = useState(false);
-  const [inviteeInput, setInviteeInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<UserSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [searchAttempted, setSearchAttempted] = useState(false);
+  const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(null);
   const [inviteError, setInviteError] = useState('');
   const [inviting, setInviting] = useState(false);
 
@@ -81,28 +88,75 @@ export function GroupDetailsPanel({
   const memberIds = details.members.map((member) => member.userId);
   const { profiles, loading: profilesLoading } = useMemberProfiles(memberIds);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!isOwner || isArchived || selectedUser || trimmed.length < 2) {
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      setSearchError('');
+      searchUsers(trimmed, 10, controller.signal)
+        .then((results) => {
+          if (!cancelled) {
+            setSearchResults(Array.isArray(results) ? results : []);
+            setSearchAttempted(true);
+          }
+        })
+        .catch((error: unknown) => {
+          if (!cancelled && !controller.signal.aborted) {
+            setSearchResults([]);
+            setSearchAttempted(true);
+            setSearchError(
+              error instanceof Error && error.message
+                ? error.message
+                : 'Unable to search users right now.',
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setSearching(false);
+          }
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, selectedUser, isOwner, isArchived]);
+
   async function handleInviteSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!onInviteMember || inviting || busy) {
       return;
     }
 
-    const trimmed = inviteeInput.trim();
-    if (trimmed.length === 0) {
-      setInviteError('Invitee user ID (UUID) is required.');
+    if (!selectedUser) {
+      setInviteError('Please search for and select a user to invite.');
       return;
     }
-    if (!UUID_REGEX.test(trimmed)) {
-      setInviteError('Invitee user ID must be a valid UUID.');
+
+    if (!UUID_REGEX.test(selectedUser.userId)) {
+      setInviteError('Selected user does not have a valid identifier.');
       return;
     }
 
     setInviteError('');
     setInviting(true);
     try {
-      const succeeded = await onInviteMember(trimmed);
+      const succeeded = await onInviteMember(selectedUser.userId);
       if (succeeded) {
-        setInviteeInput('');
+        setSelectedUser(null);
+        setSearchQuery('');
+        setSearchResults([]);
+        setSearchAttempted(false);
+        setSearchError('');
       }
     } finally {
       setInviting(false);
@@ -227,29 +281,135 @@ export function GroupDetailsPanel({
             <div className="cu-section-header">
               <h3 className="cu-section-title">Invite a member</h3>
             </div>
-            <div className="cu-member-invite-row">
-              <input
-                id="invitee-user-id"
-                aria-label="Invitee user ID"
-                className={inviteError ? 'cu-input cu-input--error' : 'cu-input'}
-                placeholder="Enter user UUID to invite"
-                value={inviteeInput}
-                disabled={inviting || busy}
-                onChange={(event) => {
-                  setInviteeInput(event.target.value);
-                  if (inviteError) {
+            {selectedUser ? (
+              <div className="cu-member-invite-row" role="status" aria-label="Selected invitee">
+                <div className="cu-member-info" style={{ flex: 1 }}>
+                  <span className="cu-member-avatar" aria-hidden="true">
+                    <span className="cu-member-initials">
+                      {getMemberInitials(selectedUser.fullName, selectedUser.email) || 'U'}
+                    </span>
+                  </span>
+                  <div className="cu-member-meta">
+                    <span className="cu-member-name">{selectedUser.fullName || selectedUser.email}</span>
+                    <span className="cu-member-email">{selectedUser.email}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="cu-btn cu-btn--ghost cu-btn--sm"
+                  disabled={inviting || busy}
+                  onClick={() => {
+                    setSelectedUser(null);
                     setInviteError('');
-                  }
-                }}
-              />
-              <button
-                type="submit"
-                className="cu-btn cu-btn--primary cu-btn--sm"
-                disabled={inviting || busy}
-              >
-                {inviting ? 'Sending...' : 'Send invitation'}
-              </button>
-            </div>
+                  }}
+                >
+                  Change
+                </button>
+                <button
+                  type="submit"
+                  className="cu-btn cu-btn--primary cu-btn--sm"
+                  disabled={inviting || busy}
+                >
+                  {inviting ? 'Sending...' : 'Send invitation'}
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="cu-member-invite-row">
+                  <input
+                    id="invitee-user-search"
+                    aria-label="Search by name or email"
+                    className={inviteError ? 'cu-input cu-input--error' : 'cu-input'}
+                    placeholder="Search by name or email"
+                    value={searchQuery}
+                    disabled={inviting || busy}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setSearchQuery(val);
+                      if (val.trim().length < 2) {
+                        setSearchResults([]);
+                        setSearchAttempted(false);
+                        setSearchError('');
+                      }
+                      if (inviteError) {
+                        setInviteError('');
+                      }
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="cu-btn cu-btn--primary cu-btn--sm"
+                    disabled={inviting || busy || !selectedUser}
+                  >
+                    {inviting ? 'Sending...' : 'Send invitation'}
+                  </button>
+                </div>
+
+                {searching ? (
+                  <span className="cu-muted" style={{ fontSize: '0.85rem' }}>
+                    Searching users...
+                  </span>
+                ) : null}
+
+                {searchError ? (
+                  <span className="cu-field-error" role="alert">
+                    {searchError}
+                  </span>
+                ) : null}
+
+                {!searching && !searchError && searchAttempted && searchResults.length === 0 ? (
+                  <span className="cu-muted" style={{ fontSize: '0.85rem' }}>
+                    No matching users found.
+                  </span>
+                ) : null}
+
+                {searchResults.length > 0 ? (
+                  <ul className="cu-member-list" aria-label="User search results">
+                    {searchResults.map((candidate) => {
+                      const alreadyMember = details.members.some(
+                        (member) => member.userId === candidate.userId,
+                      );
+                      const initials = getMemberInitials(candidate.fullName, candidate.email);
+                      return (
+                        <li key={candidate.userId} className="cu-member-row">
+                          <div className="cu-member-info">
+                            <span className="cu-member-avatar" aria-hidden="true">
+                              {initials ? (
+                                <span className="cu-member-initials">{initials}</span>
+                              ) : (
+                                <UserIcon size={15} />
+                              )}
+                            </span>
+                            <div className="cu-member-meta">
+                              <span className="cu-member-name">
+                                {candidate.fullName || candidate.email}
+                              </span>
+                              <span className="cu-member-email">{candidate.email}</span>
+                            </div>
+                          </div>
+                          {alreadyMember ? (
+                            <span className="cu-badge">Already member</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="cu-btn cu-btn--sm"
+                              onClick={() => {
+                                setSelectedUser(candidate);
+                                setSearchResults([]);
+                                setSearchAttempted(false);
+                                setInviteError('');
+                              }}
+                            >
+                              Select
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </>
+            )}
             {inviteError ? (
               <span className="cu-field-error" role="alert">
                 {inviteError}
@@ -274,7 +434,7 @@ export function GroupDetailsPanel({
           const profile = profiles[member.userId] ?? null;
           const fullName = profile?.fullName?.trim() || '';
           const email = profile?.email?.trim() || '';
-          const displayName = fullName || formatMemberFallback(member.userId);
+          const displayName = formatMemberDisplayName(member.userId, profiles);
           const initials = getMemberInitials(fullName, email);
 
           return (

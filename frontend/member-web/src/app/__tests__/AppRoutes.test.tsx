@@ -15,7 +15,7 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Sign in to CircleUp' })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Authentication mode' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create Account' })).toBeInTheDocument();
   });
 
   it('redirects authenticated ROLE_USER visitors on / to /dashboard', () => {

@@ -1,4 +1,5 @@
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { formatMemberFallbackLabel } from '../api/expenseApi';
 import type {
   BalanceStatus,
   DebtTransferResponse,
@@ -37,7 +38,7 @@ function formatUserDisplay(
   if (member?.email) {
     return member.email;
   }
-  return userId;
+  return formatMemberFallbackLabel(userId);
 }
 
 function statusBadgeClass(status: BalanceStatus): string {

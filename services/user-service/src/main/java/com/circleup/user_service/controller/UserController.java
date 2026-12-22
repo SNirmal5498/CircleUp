@@ -1,5 +1,7 @@
 package com.circleup.user_service.controller;
 
+import java.util.List;
+
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
@@ -14,10 +16,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.circleup.user_service.dto.UserBatchLookupRequestDTO;
 import com.circleup.user_service.dto.UserCreateRequestDTO;
 import com.circleup.user_service.dto.UserResponseDTO;
+import com.circleup.user_service.dto.UserSearchResultDTO;
 import com.circleup.user_service.dto.UserUpdateRequestDTO;
 import com.circleup.user_service.security.JwtClaimsValidator;
 import com.circleup.user_service.service.UserService;
@@ -58,6 +63,25 @@ public class UserController {
     @GetMapping("/me")
     public UserResponseDTO getCurrentUser(@AuthenticationPrincipal Jwt jwt) {
         return userService.getUserById(JwtClaimsValidator.canonicalUuid(jwt.getSubject()));
+    }
+
+    @GetMapping("/search")
+    public List<UserSearchResultDTO> searchUsers(
+            @RequestParam("q") String query,
+            @RequestParam(name = "limit", defaultValue = "10") int limit,
+            @AuthenticationPrincipal Jwt jwt) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        return userService.searchUsers(query, callerUserId, limit);
+    }
+
+    @PostMapping("/batch")
+    public List<UserSearchResultDTO> batchLookupUsers(
+            @Valid @RequestBody UserBatchLookupRequestDTO request) {
+        List<String> normalizedIds = request.userIds().stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(this::normalizeIfUuid)
+                .toList();
+        return userService.getUsersByIds(normalizedIds);
     }
 
     @GetMapping("/{userId}")

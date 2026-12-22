@@ -1,14 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
-import {
-  BrandMarkIcon,
-  CalendarIcon,
-  UsersIcon,
-  WalletIcon,
-} from '../../../shared/components/Icons';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
 import { authApi } from '../api/authApi';
+import { AuthSplitShell } from '../components/AuthSplitShell';
 import { PasswordInput } from '../components/PasswordInput';
 import {
   ADMIN_PORTAL_URL,
@@ -103,169 +98,101 @@ export function LoginPage() {
   }
 
   return (
-    <main className="cu-auth-page">
-      <div className="cu-auth-split">
-        <aside className="cu-auth-showcase" aria-label="About CircleUp">
-          <div>
-            <Link to="/login" className="cu-brand">
-              <span className="cu-brand-mark">
-                <BrandMarkIcon size={17} />
-              </span>
-              <span>CircleUp</span>
-            </Link>
-
-            <div className="cu-auth-showcase-copy">
-              <h2>Your circle starts here.</h2>
-              <p>
-                Reconnect with friends, plan moments together, and keep everything organized in
-                one place.
-              </p>
-            </div>
-
-            <div className="cu-auth-feature-list">
-              <div className="cu-auth-feature-item">
-                <span className="cu-auth-feature-icon">
-                  <UsersIcon size={15} />
-                </span>
-                <span>Private groups for close friends &amp; roommates</span>
-              </div>
-              <div className="cu-auth-feature-item">
-                <span className="cu-auth-feature-icon">
-                  <CalendarIcon size={15} />
-                </span>
-                <span>Shared calendars, outings, and effortless RSVPs</span>
-              </div>
-              <div className="cu-auth-feature-item">
-                <span className="cu-auth-feature-icon">
-                  <WalletIcon size={15} />
-                </span>
-                <span>Fair expense splitting without the awkward math</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="cu-auth-showcase-footer">
-            Your people. Your plans. Your moments.
-          </div>
-        </aside>
-
-        <section className="cu-auth-form-pane" aria-labelledby="login-heading">
-          <div className="cu-auth-mobile-brand">
-            <Link to="/login" className="cu-brand">
-              <span className="cu-brand-mark">
-                <BrandMarkIcon size={17} />
-              </span>
-              <span>CircleUp</span>
-            </Link>
-          </div>
-
-          <nav className="cu-auth-tabs" aria-label="Authentication mode">
-            <Link to="/login" state={location.state} className="cu-auth-tab cu-auth-tab--active">
-              Sign In
-            </Link>
-            <Link to="/register" state={location.state} className="cu-auth-tab">
-              Sign Up
-            </Link>
-          </nav>
-
-          <div className="cu-auth-header">
-            <h1 id="login-heading" className="cu-auth-title">
-              Sign in to CircleUp
-            </h1>
-            <p className="cu-auth-subtitle">
-              Welcome back. Enter your details to continue.
-            </p>
-          </div>
-
-          {apiError && (
-            <div className="cu-notice cu-notice--danger" role="alert">
-              <strong>{apiError.title}</strong>
-              <p className="cu-notice-body">{apiError.message}</p>
-              {apiError.correlationId && (
-                <p className="cu-error-meta">Reference ID: {apiError.correlationId}</p>
-              )}
-            </div>
-          )}
-
-          <form className="cu-form" onSubmit={handleSubmit} noValidate>
-            <div className="cu-field">
-              <label className="cu-label" htmlFor="login-email">
-                Email address
-              </label>
-              <input
-                id="login-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                className={fieldErrors.email ? 'cu-input cu-input--error' : 'cu-input'}
-                placeholder="you@example.com"
-                value={email}
-                disabled={isSubmitting}
-                aria-invalid={Boolean(fieldErrors.email) || undefined}
-                aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  if (fieldErrors.email) {
-                    setFieldErrors((prev) => ({ ...prev, email: undefined }));
-                  }
-                }}
-              />
-              {fieldErrors.email && (
-                <span id="login-email-error" className="cu-field-error" role="alert">
-                  {fieldErrors.email}
-                </span>
-              )}
-            </div>
-
-            <div className="cu-field">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <label className="cu-label" htmlFor="login-password">
-                  Password
-                </label>
-                <Link to="/forgot-password" className="cu-field-hint">
-                  Forgot password?
-                </Link>
-              </div>
-              <PasswordInput
-                id="login-password"
-                name="password"
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                disabled={isSubmitting}
-                hasError={Boolean(fieldErrors.password)}
-                aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
-                onChange={(event) => {
-                  setPassword(event.target.value);
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                  }
-                }}
-              />
-              {fieldErrors.password && (
-                <span id="login-password-error" className="cu-field-error" role="alert">
-                  {fieldErrors.password}
-                </span>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              className="cu-btn cu-btn--primary cu-btn--lg cu-btn--block"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? 'Signing in...' : 'Sign In'}
-            </button>
-          </form>
-
-          <div className="cu-auth-footer">
-            <span>Don&apos;t have an account?</span>{' '}
-            <Link to="/register" state={location.state}>
-              Create Account
-            </Link>
-          </div>
-        </section>
+    <AuthSplitShell headingId="login-heading">
+      <div className="cu-auth-header">
+        <h1 id="login-heading" className="cu-auth-title">
+          Sign in to CircleUp
+        </h1>
+        <p className="cu-auth-subtitle">Welcome back. Enter your details to continue.</p>
       </div>
-    </main>
+
+      {apiError && (
+        <div className="cu-notice cu-notice--danger" role="alert">
+          <strong>{apiError.title}</strong>
+          <p className="cu-notice-body">{apiError.message}</p>
+          {apiError.correlationId && (
+            <p className="cu-error-meta">Reference ID: {apiError.correlationId}</p>
+          )}
+        </div>
+      )}
+
+      <form className="cu-form" onSubmit={handleSubmit} noValidate>
+        <div className="cu-field">
+          <label className="cu-label" htmlFor="login-email">
+            Email address
+          </label>
+          <input
+            id="login-email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            className={fieldErrors.email ? 'cu-input cu-input--error' : 'cu-input'}
+            placeholder="you@example.com"
+            value={email}
+            disabled={isSubmitting}
+            aria-invalid={Boolean(fieldErrors.email) || undefined}
+            aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              if (fieldErrors.email) {
+                setFieldErrors((prev) => ({ ...prev, email: undefined }));
+              }
+            }}
+          />
+          {fieldErrors.email && (
+            <span id="login-email-error" className="cu-field-error" role="alert">
+              {fieldErrors.email}
+            </span>
+          )}
+        </div>
+
+        <div className="cu-field">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <label className="cu-label" htmlFor="login-password">
+              Password
+            </label>
+            <Link to="/forgot-password" className="cu-field-hint">
+              Forgot password?
+            </Link>
+          </div>
+          <PasswordInput
+            id="login-password"
+            name="password"
+            autoComplete="current-password"
+            placeholder="Enter your password"
+            value={password}
+            disabled={isSubmitting}
+            hasError={Boolean(fieldErrors.password)}
+            aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              if (fieldErrors.password) {
+                setFieldErrors((prev) => ({ ...prev, password: undefined }));
+              }
+            }}
+          />
+          {fieldErrors.password && (
+            <span id="login-password-error" className="cu-field-error" role="alert">
+              {fieldErrors.password}
+            </span>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          className="cu-btn cu-btn--primary cu-btn--lg cu-btn--block"
+          disabled={isSubmitting}
+        >
+          {isSubmitting ? 'Signing in...' : 'Sign In'}
+        </button>
+      </form>
+
+      <div className="cu-auth-footer">
+        <span>Don&apos;t have an account?</span>{' '}
+        <Link to="/register" state={location.state}>
+          Create Account
+        </Link>
+      </div>
+    </AuthSplitShell>
   );
 }

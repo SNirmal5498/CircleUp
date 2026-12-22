@@ -101,6 +101,28 @@ describe('GroupsPage', () => {
     const ownerUuid = 'd7298c36-1300-477b-a264-8150dcaa7c28';
     const memberUuid = 'a1b2c3d4-5678-4abc-9def-1234567890ab';
 
+    mockedPost.mockImplementation((url) => {
+      if (url === '/users/batch') {
+        return Promise.resolve(
+          resolvedWith([
+            {
+              userId: ownerUuid,
+              fullName: 'Nirmal Kumar',
+              email: 'nirmal@circleup.test',
+              profileImage: null,
+            },
+            {
+              userId: memberUuid,
+              fullName: 'Asha Rao',
+              email: 'asha@circleup.test',
+              profileImage: null,
+            },
+          ]),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
     mockedGet.mockImplementation((url) => {
       if (url === '/groups') {
         return Promise.resolve(resolvedWith([summary()]));
@@ -116,28 +138,6 @@ describe('GroupsPage', () => {
               ],
             }),
           ),
-        );
-      }
-      if (url === `/users/${ownerUuid}`) {
-        return Promise.resolve(
-          resolvedWith({
-            userId: ownerUuid,
-            fullName: 'Nirmal Kumar',
-            email: 'nirmal@circleup.test',
-            bio: null,
-            profileImage: null,
-          }),
-        );
-      }
-      if (url === `/users/${memberUuid}`) {
-        return Promise.resolve(
-          resolvedWith({
-            userId: memberUuid,
-            fullName: 'Asha Rao',
-            email: 'asha@circleup.test',
-            bio: null,
-            profileImage: null,
-          }),
         );
       }
       return Promise.reject(new Error(`Unexpected GET ${url}`));
@@ -236,7 +236,7 @@ describe('GroupsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create group' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Group name is required.');
-    expect(mockedPost).not.toHaveBeenCalled();
+    expect(mockedPost).not.toHaveBeenCalledWith('/groups', expect.anything());
   });
 
   it('updates an existing group via PUT without creating a duplicate group', async () => {
@@ -259,6 +259,13 @@ describe('GroupsPage', () => {
       groupId: 'g-friends',
       name: 'CircleUp Friends Updated',
       description: 'Updated description',
+    });
+
+    mockedPost.mockImplementation((url) => {
+      if (url === '/users/batch') {
+        return Promise.resolve(resolvedWith([]));
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
     });
 
     let listCallCount = 0;
@@ -294,7 +301,7 @@ describe('GroupsPage', () => {
         description: 'Updated description',
       });
     });
-    expect(mockedPost).not.toHaveBeenCalled();
+    expect(mockedPost).not.toHaveBeenCalledWith('/groups', expect.anything());
 
     expect(await screen.findByText('Group "CircleUp Friends Updated" was updated.')).toBeInTheDocument();
     expect(screen.getByText('Updated description')).toBeInTheDocument();
@@ -351,6 +358,18 @@ describe('GroupsPage', () => {
       if (url === '/groups/g1') {
         return Promise.resolve(resolvedWith(baseDetails));
       }
+      if (url === '/users/search') {
+        return Promise.resolve(
+          resolvedWith([
+            {
+              userId: inviteeUuid,
+              fullName: 'Bob Invitee',
+              email: 'bob@example.com',
+              profileImage: null,
+            },
+          ]),
+        );
+      }
       return Promise.reject(new Error('Profile unavailable'));
     });
     mockedPost.mockImplementation((url) => {
@@ -381,8 +400,15 @@ describe('GroupsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Crew/ }));
     expect(await screen.findByRole('button', { name: 'Archive group' })).toBeInTheDocument();
 
-    // Send invitation
-    fireEvent.change(screen.getByLabelText('Invitee user ID'), { target: { value: inviteeUuid } });
+    // Search for invitee by name/email, select user, and send invitation
+    fireEvent.change(screen.getByLabelText('Search by name or email'), {
+      target: { value: 'bob' },
+    });
+    const selectBtn = await screen.findByRole('button', { name: 'Select' });
+    expect(screen.getByText('Bob Invitee')).toBeInTheDocument();
+    expect(screen.getByText('bob@example.com')).toBeInTheDocument();
+    fireEvent.click(selectBtn);
+
     fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }));
     await waitFor(() => {
       expect(mockedPost).toHaveBeenCalledWith('/groups/g1/invitations', {

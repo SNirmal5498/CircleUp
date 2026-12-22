@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { PageHeader } from '../../../shared/components/PageHeader';
@@ -10,8 +10,17 @@ import {
 } from '../api/mediaApi';
 import { MediaGrid } from '../components/MediaGrid';
 import { UploadDropzone } from '../components/UploadDropzone';
-import type { AlbumResponse, MediaItemResponse } from '../types/media';
-import { validateMediaFile } from '../utils/validation';
+import type {
+  AlbumResponse,
+  AlbumVisibility,
+  MediaItemResponse,
+  UpdateAlbumRequest,
+} from '../types/media';
+import {
+  MAX_ALBUM_DESCRIPTION_LENGTH,
+  MAX_ALBUM_TITLE_LENGTH,
+  validateMediaFile,
+} from '../utils/validation';
 
 const PAGE_SIZE = 12;
 
@@ -102,6 +111,16 @@ export function AlbumDetailPage() {
     tone: 'warning' | 'danger';
   } | null>(null);
   const [deletingMediaId, setDeletingMediaId] = useState<string | null>(null);
+  const [showEditForm, setShowEditForm] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editVisibility, setEditVisibility] = useState<AlbumVisibility>('GROUP_MEMBERS');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [isSavingAlbum, setIsSavingAlbum] = useState(false);
+  const editTitleId = useId();
+  const editDescId = useId();
+  const editVisId = useId();
   const [preview, setPreview] = useState<{
     item: MediaItemResponse;
     url: string;
@@ -290,6 +309,74 @@ export function AlbumDetailPage() {
     }
   }
 
+  function openEditForm() {
+    if (!album) {
+      return;
+    }
+    setEditTitle(album.title);
+    setEditDescription(album.description ?? '');
+    setEditVisibility(album.visibility);
+    setEditError(null);
+    setEditSuccess(null);
+    setShowEditForm((prev) => !prev);
+  }
+
+  async function handleSaveAlbum(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!album) {
+      return;
+    }
+    const trimmedTitle = editTitle.trim();
+    const trimmedDesc = editDescription.trim();
+    if (!trimmedTitle) {
+      setEditError('Album title is required.');
+      return;
+    }
+    if (trimmedTitle.length > MAX_ALBUM_TITLE_LENGTH) {
+      setEditError(`Title must not exceed ${MAX_ALBUM_TITLE_LENGTH} characters.`);
+      return;
+    }
+    if (trimmedDesc.length > MAX_ALBUM_DESCRIPTION_LENGTH) {
+      setEditError(
+        `Description must not exceed ${MAX_ALBUM_DESCRIPTION_LENGTH} characters.`,
+      );
+      return;
+    }
+
+    const payload: UpdateAlbumRequest = {};
+    if (trimmedTitle !== album.title) {
+      payload.title = trimmedTitle;
+    }
+    const currentDesc = album.description ?? '';
+    if (trimmedDesc !== currentDesc) {
+      payload.description = trimmedDesc.length > 0 ? trimmedDesc : null;
+    }
+    if (editVisibility !== album.visibility) {
+      payload.visibility = editVisibility;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setShowEditForm(false);
+      setEditError(null);
+      setEditSuccess('No changes were made.');
+      return;
+    }
+
+    setEditError(null);
+    setEditSuccess(null);
+    setIsSavingAlbum(true);
+    try {
+      const updated = await mediaApi.updateAlbum(album.id, payload);
+      setAlbum(updated);
+      setShowEditForm(false);
+      setEditSuccess('Album details updated.');
+    } catch (error) {
+      setEditError(presentMediaError(error, 'Unable to update album.').message);
+    } finally {
+      setIsSavingAlbum(false);
+    }
+  }
+
   const backHref = album ? `/media?groupId=${encodeURIComponent(album.groupId)}` : '/media';
 
   return (
@@ -301,11 +388,102 @@ export function AlbumDetailPage() {
           (album ? `${totalElements} ready media item(s)` : 'Inspecting album media')
         }
         actions={
-          <Link to={backHref} className="cu-btn cu-btn--sm">
-            Back to Albums
-          </Link>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            {album && (
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                onClick={openEditForm}
+              >
+                {showEditForm ? 'Cancel Edit' : 'Edit Album'}
+              </button>
+            )}
+            <Link to={backHref} className="cu-btn cu-btn--sm">
+              Back to Albums
+            </Link>
+          </div>
         }
       />
+
+      {editSuccess && !showEditForm && (
+        <StatusNotice title="Album updated" message={editSuccess} />
+      )}
+
+      {showEditForm && album && (
+        <section className="cu-card" aria-label="Edit album">
+          <h2 className="cu-panel-title" style={{ marginTop: 0 }}>
+            Edit Album
+          </h2>
+          {editError && (
+            <StatusNotice title="Could not update album" message={editError} tone="danger" />
+          )}
+          <form onSubmit={(event) => void handleSaveAlbum(event)} className="cu-stack">
+            <div className="cu-field">
+              <label htmlFor={editTitleId} className="cu-field-hint">
+                Album Title
+              </label>
+              <input
+                id={editTitleId}
+                type="text"
+                className="cu-input"
+                maxLength={MAX_ALBUM_TITLE_LENGTH}
+                value={editTitle}
+                onChange={(event) => setEditTitle(event.target.value)}
+                disabled={isSavingAlbum}
+              />
+            </div>
+
+            <div className="cu-field">
+              <label htmlFor={editDescId} className="cu-field-hint">
+                Album Description
+              </label>
+              <input
+                id={editDescId}
+                type="text"
+                className="cu-input"
+                maxLength={MAX_ALBUM_DESCRIPTION_LENGTH}
+                value={editDescription}
+                onChange={(event) => setEditDescription(event.target.value)}
+                disabled={isSavingAlbum}
+              />
+            </div>
+
+            <div className="cu-field">
+              <label htmlFor={editVisId} className="cu-field-hint">
+                Album Visibility
+              </label>
+              <select
+                id={editVisId}
+                className="cu-input"
+                value={editVisibility}
+                onChange={(event) => setEditVisibility(event.target.value as AlbumVisibility)}
+                disabled={isSavingAlbum}
+              >
+                <option value="GROUP_MEMBERS">Group Members</option>
+                <option value="PRIVATE">Private (Only me &amp; admins)</option>
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="cu-btn cu-btn--ghost"
+                onClick={() => setShowEditForm(false)}
+                disabled={isSavingAlbum}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="cu-btn cu-btn--primary"
+                disabled={isSavingAlbum}
+              >
+                {isSavingAlbum ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {isLoading && (
         <StatusNotice title="Loading album" message="Fetching album metadata and media..." />

@@ -306,4 +306,54 @@ describe('AlbumDetailPage', () => {
       expect(screen.getByText('Presigned download failed with HTTP 403.')).toBeInTheDocument();
     });
   });
+
+  it('edits album title, clears description to null, and surfaces update errors', async () => {
+    vi.spyOn(mediaApiModule.mediaApi, 'getAlbumById').mockResolvedValue(sampleAlbum);
+    vi.spyOn(mediaApiModule.mediaApi, 'listAlbumMedia').mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 12,
+      totalElements: 0,
+      totalPages: 0,
+    });
+    const updateSpy = vi
+      .spyOn(mediaApiModule.mediaApi, 'updateAlbum')
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 403,
+          code: 'FORBIDDEN',
+          message: 'Only the album creator can edit this album.',
+        }),
+      )
+      .mockResolvedValueOnce({
+        ...sampleAlbum,
+        title: 'Renamed Trip',
+        description: null,
+        visibility: 'PRIVATE',
+      });
+
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByText('College Trip')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Album' }));
+    fireEvent.change(screen.getByLabelText('Album Title'), { target: { value: 'Renamed Trip' } });
+    fireEvent.change(screen.getByLabelText('Album Description'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Album Visibility'), { target: { value: 'PRIVATE' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('Only the album creator can edit this album.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => {
+      expect(screen.getByText('Renamed Trip')).toBeInTheDocument();
+      expect(screen.getByText('Album details updated.')).toBeInTheDocument();
+    });
+    expect(updateSpy).toHaveBeenCalledWith(sampleAlbum.id, {
+      title: 'Renamed Trip',
+      description: null,
+      visibility: 'PRIVATE',
+    });
+  });
 });

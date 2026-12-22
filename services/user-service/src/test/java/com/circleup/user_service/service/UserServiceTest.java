@@ -179,4 +179,58 @@ class UserServiceTest {
         assertThrows(UserNotFoundException.class, () -> userService.updateUser("missing",
                 new UserUpdateRequestDTO("X", null, null)));
     }
+
+    @Test
+    void searchUsersNormalizesQueryExcludesCallerAndOmitsBio() {
+        User bob = storedUser("u2", "Bob Smith", "bob@example.com");
+        when(userRepository.searchByNameOrEmailExcludingUser(
+                org.mockito.ArgumentMatchers.eq("bob"),
+                org.mockito.ArgumentMatchers.eq("u1"),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(java.util.List.of(bob));
+
+        var results = userService.searchUsers("  BoB  ", "u1", 10);
+
+        assertEquals(1, results.size());
+        assertEquals("u2", results.get(0).userId());
+        assertEquals("Bob Smith", results.get(0).fullName());
+        assertEquals("bob@example.com", results.get(0).email());
+        assertEquals("original image", results.get(0).profileImage());
+    }
+
+    @Test
+    void searchUsersRejectsShortQueryAndInvalidLimit() {
+        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("a", "u1", 10));
+        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("   ", "u1", 10));
+        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("ab", "u1", 0));
+        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("ab", "u1", 21));
+    }
+
+    @Test
+    void getUsersByIdsDeduplicatesAndMapsWithoutCallingRepoWhenEmpty() {
+        assertEquals(java.util.List.of(), userService.getUsersByIds(java.util.List.of()));
+        assertEquals(java.util.List.of(), userService.getUsersByIds(java.util.List.of("   ")));
+        verify(userRepository, never()).findAllById(any());
+
+        User alice = storedUser("u1", "Alice", "alice@example.com");
+        User bob = storedUser("u2", "Bob", "bob@example.com");
+        when(userRepository.findAllById(java.util.Set.of("u1", "u2")))
+                .thenReturn(java.util.List.of(alice, bob));
+
+        var results = userService.getUsersByIds(java.util.List.of("u1", " u2 ", "u1", ""));
+
+        assertEquals(2, results.size());
+        assertEquals("Alice", results.get(0).fullName());
+        assertEquals("Bob", results.get(1).fullName());
+        verify(userRepository).findAllById(java.util.Set.of("u1", "u2"));
+    }
+
+    @Test
+    void getUsersByIdsRejectsBatchOverLimit() {
+        java.util.List<String> tooMany = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(i -> "u-" + i)
+                .toList();
+        assertThrows(IllegalArgumentException.class, () -> userService.getUsersByIds(tooMany));
+        verify(userRepository, never()).findAllById(any());
+    }
 }

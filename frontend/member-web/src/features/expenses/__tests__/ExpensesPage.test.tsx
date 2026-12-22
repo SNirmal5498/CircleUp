@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../../../app/providers/AuthProvider';
 import { ApiClientError } from '../../../shared/api/apiError';
+import * as profileApi from '../../profile/api/profileApi';
 import { expenseApi } from '../api/expenseApi';
 import { ExpensesPage } from '../pages/ExpensesPage';
 import type {
@@ -150,38 +151,36 @@ describe('ExpensesPage', () => {
     );
     vi.spyOn(expenseApi, 'listGroupSettlements').mockResolvedValue([]);
     vi.spyOn(expenseApi, 'listParticipantSettlements').mockResolvedValue([]);
+    vi.spyOn(profileApi, 'fetchUsersBatch').mockResolvedValue([
+      {
+        userId: USER_1,
+        fullName: 'Asha Sharma',
+        email: 'asha@example.com',
+        profileImage: null,
+      },
+      {
+        userId: USER_2,
+        fullName: 'Rohan Mehta',
+        email: 'rohan@example.com',
+        profileImage: null,
+      },
+    ]);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('shows empty state when no group is selected and loads expenses when group ID is submitted', async () => {
-    const listSpy = vi
-      .spyOn(expenseApi, 'listByGroup')
-      .mockResolvedValueOnce([]);
+  it('shows empty state when no group is selected and omits manual Group ID input', async () => {
+    vi.spyOn(expenseApi, 'listGroupsForMember').mockResolvedValueOnce([]);
 
-    renderExpensesPage();
+    renderExpensesPage({ authenticatedUserId: USER_1, passMembers: false });
 
     expect(
       screen.getByRole('heading', { name: 'No group selected' }),
     ).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText(/Group ID \(UUID\)/i), {
-      target: { value: GROUP_ID },
-    });
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Load Group Expenses' }),
-    );
-
-    await waitFor(() => {
-      expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByRole('heading', { name: 'No expenses recorded yet' }),
-      ).toBeInTheDocument();
-    });
+    expect(screen.queryByLabelText(/Group ID \(UUID\)/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Advanced: Enter Group ID manually/i)).not.toBeInTheDocument();
   });
 
   it('connects with AuthContext and Group Service to load user groups and map group members', async () => {
@@ -229,6 +228,81 @@ describe('ExpensesPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'Goa Trip — Expenses' }),
     ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Group ID \(UUID\)/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Advanced: Enter Group ID manually/i)).not.toBeInTheDocument();
+
+    // Verify Add Expense modal displays group name and member names instead of raw UUIDs
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add Expense' })[0]);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText(/^Group/i)).toHaveValue(GROUP_ID);
+    expect(within(dialog).getByRole('option', { name: 'Goa Trip' })).toBeInTheDocument();
+    expect(within(dialog).getAllByRole('option', { name: 'Asha Sharma' }).length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).getAllByRole('option', { name: 'Rohan Mehta' }).length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).queryByText(USER_1)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(USER_2)).not.toBeInTheDocument();
+  });
+
+  it('uses friendly Member fallback when batch profile lookup fails in expense and settlement forms', async () => {
+    vi.spyOn(profileApi, 'fetchUsersBatch').mockRejectedValueOnce(new Error('User service down'));
+    vi.spyOn(expenseApi, 'listGroupsForMember').mockResolvedValueOnce([
+      {
+        groupId: GROUP_ID,
+        name: 'Road Trip',
+        description: null,
+        createdByUserId: USER_1,
+        createdAt: '2026-12-20T09:00:00Z',
+      },
+    ]);
+    vi.spyOn(expenseApi, 'getGroupDetails').mockResolvedValueOnce({
+      groupId: GROUP_ID,
+      name: 'Road Trip',
+      description: null,
+      createdByUserId: USER_1,
+      createdAt: '2026-12-20T09:00:00Z',
+      members: [
+        { userId: USER_1, role: 'OWNER', memberSince: null },
+        { userId: USER_2, role: 'MEMBER', memberSince: null },
+      ],
+    });
+    vi.spyOn(expenseApi, 'listByGroup').mockResolvedValueOnce([SAMPLE_EXPENSE]);
+
+    renderExpensesPage({ authenticatedUserId: USER_1, passMembers: false });
+
+    const select = await screen.findByLabelText('Select Group');
+    fireEvent.change(select, { target: { value: GROUP_ID } });
+    expect(await screen.findByRole('heading', { name: 'Road Trip — Expenses' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add Expense' })[0]);
+    const expenseDialog = screen.getByRole('dialog');
+    expect(within(expenseDialog).getAllByRole('option', { name: 'Unknown Member' }).length).toBeGreaterThanOrEqual(1);
+    expect(within(expenseDialog).queryByRole('option', { name: USER_1 })).not.toBeInTheDocument();
+    fireEvent.click(within(expenseDialog).getByRole('button', { name: 'Close' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Balances & Simplified Debts/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Settle' }));
+    const settleDialog = screen.getByRole('dialog');
+    expect(within(settleDialog).getByLabelText(/^Group/i)).toHaveValue('Road Trip');
+    expect(within(settleDialog).getAllByRole('option', { name: /Unknown Member/ }).length).toBeGreaterThanOrEqual(1);
+    expect(within(settleDialog).queryByText(GROUP_ID)).not.toBeInTheDocument();
+  });
+
+  it('shows disabled dropdown with helpful message when user has no groups and surfaces API errors', async () => {
+    vi.spyOn(expenseApi, 'listGroupsForMember').mockResolvedValueOnce([]);
+
+    const { unmount } = renderExpensesPage({ authenticatedUserId: USER_1, passMembers: false });
+
+    const select = await screen.findByLabelText('Select Group');
+    await waitFor(() => {
+      expect(select).toBeDisabled();
+      expect(screen.getByRole('option', { name: /No groups available/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText(/Group ID \(UUID\)/i)).not.toBeInTheDocument();
+    unmount();
+
+    vi.spyOn(expenseApi, 'listGroupsForMember').mockRejectedValueOnce(new Error('Groups service down'));
+    renderExpensesPage({ authenticatedUserId: USER_1, passMembers: false });
+
+    expect(await screen.findByText(/Groups service down/i)).toBeInTheDocument();
   });
 
   it('displays dashboard totals, opens details modal, and creates an expense with validation', async () => {

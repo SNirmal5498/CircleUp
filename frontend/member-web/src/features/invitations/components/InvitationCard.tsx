@@ -50,11 +50,13 @@ export function InvitationCard({
 }: InvitationCardProps) {
   const actionsAvailable = invitation.status === 'PENDING';
   const createdLabel = formatDate(invitation.createdAt);
+  const groupTitle = invitation.groupName?.trim() || 'Group invitation';
+  const inviterLabel = invitation.inviterName?.trim() || 'Group administrator';
 
   return (
     <article
       className="cu-card cu-inv-card"
-      aria-label={`Invitation ${invitation.invitationId}`}
+      aria-label={`Invitation for ${groupTitle}`}
     >
       <div className="cu-inv-card-main">
         <span className="cu-group-avatar" aria-hidden="true">
@@ -63,7 +65,7 @@ export function InvitationCard({
 
         <div className="cu-inv-card-body">
           <div className="cu-inv-card-top">
-            <h3 className="cu-inv-card-title">Group {invitation.groupId}</h3>
+            <h3 className="cu-inv-card-title">{groupTitle}</h3>
             <span className={statusBadgeClass(invitation.status)}>
               {invitation.status === 'ACCEPTED' ? <CheckCircleIcon size={12} /> : null}
               {invitation.status}
@@ -71,8 +73,8 @@ export function InvitationCard({
           </div>
 
           <div className="cu-inv-meta">
-            <p className="cu-inv-meta-text" title={invitation.invitedByUserId}>
-              Invited by {invitation.invitedByUserId}
+            <p className="cu-inv-meta-text">
+              Invited by {inviterLabel}
             </p>
             {createdLabel ? (
               <span className="cu-group-meta-text cu-group-meta-inline">
@@ -89,7 +91,7 @@ export function InvitationCard({
             type="button"
             className="cu-btn cu-btn--primary cu-btn--sm"
             disabled={processing}
-            aria-label={`Accept invitation for group ${invitation.groupId}`}
+            aria-label={`Accept invitation for ${groupTitle}`}
             onClick={() => onAccept(invitation.invitationId)}
           >
             {processing ? 'Updating...' : 'Accept'}
@@ -98,7 +100,7 @@ export function InvitationCard({
             type="button"
             className="cu-btn cu-btn--ghost cu-btn--sm"
             disabled={processing}
-            aria-label={`Reject invitation for group ${invitation.groupId}`}
+            aria-label={`Reject invitation for ${groupTitle}`}
             onClick={() => onReject(invitation.invitationId)}
           >
             Decline
@@ -108,7 +110,7 @@ export function InvitationCard({
               type="button"
               className="cu-btn cu-btn--ghost cu-btn--sm"
               disabled={processing}
-              aria-label={`Cancel invitation for group ${invitation.groupId}`}
+              aria-label={`Cancel invitation for ${groupTitle}`}
               onClick={() => onCancel(invitation.invitationId)}
             >
               Cancel
