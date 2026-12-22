@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useContext, useEffect, useId, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AuthContext } from '../../../app/providers/authContext';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { EmptyState } from '../../../shared/components/EmptyState';
 import { ImageIcon } from '../../../shared/components/Icons';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { groupsApi } from '../../groups/api/groupsApi';
+import type { GroupSummary } from '../../groups/types';
 import { mediaApi } from '../api/mediaApi';
 import { AlbumCard } from '../components/AlbumCard';
 import type { AlbumResponse, AlbumVisibility } from '../types/media';
@@ -67,6 +70,9 @@ function presentAlbumsError(error: unknown, fallback: string): {
 export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const auth = useContext(AuthContext);
+  const authenticatedUserId = auth?.user?.id?.trim() ? auth.user.id : null;
+  const groupSelectId = useId();
   const groupInputId = useId();
   const titleInputId = useId();
   const descInputId = useId();
@@ -75,9 +81,50 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
   const queryGroupId = searchParams.get('groupId')?.trim() ?? '';
   const resolvedInitialGroup = initialGroupId?.trim() || queryGroupId;
 
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [groupsLoadedFor, setGroupsLoadedFor] = useState<string | null>(null);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+
   const [groupInput, setGroupInput] = useState(resolvedInitialGroup);
   const [activeGroupId, setActiveGroupId] = useState(resolvedInitialGroup);
   const [groupInputError, setGroupInputError] = useState<string | null>(null);
+
+  const isLoadingGroups =
+    Boolean(authenticatedUserId) && groupsLoadedFor !== authenticatedUserId;
+
+  useEffect(() => {
+    if (!authenticatedUserId) {
+      return;
+    }
+    let cancelled = false;
+    groupsApi
+      .listGroupsForMember(authenticatedUserId)
+      .then((loaded) => {
+        if (!cancelled) {
+          setGroups(Array.isArray(loaded) ? loaded : []);
+          setGroupsError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setGroups([]);
+          setGroupsError(
+            error instanceof Error && error.message
+              ? error.message
+              : 'Unable to load your groups.',
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setGroupsLoadedFor(authenticatedUserId);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticatedUserId]);
 
   const [albums, setAlbums] = useState<AlbumResponse[]>([]);
   const [isLoading, setIsLoading] = useState(Boolean(resolvedInitialGroup));
@@ -245,10 +292,48 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
       />
 
       <section className="cu-card" aria-label="Group selection">
-        <StatusNotice
-          title="Group selection"
-          message="Automatic group listing awaits Agent 2 Group Service integration. Enter a group UUID to view or manage its albums."
-        />
+        {groupsError && (
+          <StatusNotice title="Could not load groups" message={groupsError} tone="warning" />
+        )}
+
+        <div className="cu-field" style={{ marginBottom: '0.75rem' }}>
+          <label htmlFor={groupSelectId} className="cu-field-hint">
+            Select Group
+          </label>
+          <select
+            id={groupSelectId}
+            className="cu-input"
+            value={groups.some((group) => group.groupId === activeGroupId) ? activeGroupId : ''}
+            disabled={isLoadingGroups || groups.length === 0}
+            onChange={(event) => {
+              const selectedId = event.target.value;
+              if (!selectedId) {
+                return;
+              }
+              setGroupInputError(null);
+              setActionError(null);
+              setGroupInput(selectedId);
+              setIsLoading(true);
+              setLoadError(null);
+              setActiveGroupId(selectedId);
+              setSearchParams({ groupId: selectedId });
+            }}
+          >
+            <option value="">
+              {isLoadingGroups
+                ? 'Loading your groups...'
+                : groups.length === 0
+                  ? 'No groups available — create one in Groups'
+                  : 'Choose a group...'}
+            </option>
+            {groups.map((group) => (
+              <option key={group.groupId} value={group.groupId}>
+                {group.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <form
           onSubmit={handleSelectGroup}
           style={{
@@ -256,7 +341,6 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
             flexWrap: 'wrap',
             alignItems: 'flex-end',
             gap: '0.75rem',
-            marginTop: '0.75rem',
           }}
         >
           <div className="cu-field" style={{ flex: '1 1 280px', marginBottom: 0 }}>
@@ -269,7 +353,7 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
               className={groupInputError ? 'cu-input cu-input--error' : 'cu-input'}
               value={groupInput}
               onChange={(event) => setGroupInput(event.target.value)}
-              placeholder="e.g. 11111111-1111-1111-1111-111111111111"
+              placeholder="Optional manual UUID lookup"
             />
           </div>
           <button type="submit" className="cu-btn cu-btn--primary">

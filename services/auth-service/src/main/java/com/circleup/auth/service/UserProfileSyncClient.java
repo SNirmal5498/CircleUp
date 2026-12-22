@@ -3,6 +3,7 @@ package com.circleup.auth.service;
 import com.circleup.auth.config.UserProfileSyncProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -36,17 +37,22 @@ public class UserProfileSyncClient {
 				.build();
 	}
 
-	public void syncAfterRegistration(UUID userId, String email) {
-		if (!properties.isSyncEnabled() || userId == null || email == null || email.isBlank()) {
+	public void syncAfterRegistration(UUID userId, String email, String accessToken) {
+		if (!properties.isSyncEnabled()
+				|| userId == null
+				|| email == null
+				|| email.isBlank()
+				|| accessToken == null
+				|| accessToken.isBlank()) {
 			return;
 		}
 		String fullName = deriveDisplayName(email);
 		try {
 			restClient.post()
 					.uri("/api/users")
+					.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
 					.contentType(MediaType.APPLICATION_JSON)
 					.body(Map.of(
-							"userId", userId.toString(),
 							"fullName", fullName,
 							"email", email.trim()
 					))

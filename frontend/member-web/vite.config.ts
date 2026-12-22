@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const defaultTarget = env.VITE_DEV_PROXY_TARGET || 'http://localhost:8080';
+  const defaultTarget = env.VITE_DEV_PROXY_TARGET || 'http://localhost:8085';
   const authTarget = env.VITE_AUTH_PROXY_TARGET || defaultTarget;
   const userTarget = env.VITE_USER_PROXY_TARGET || defaultTarget;
   const groupTarget = env.VITE_GROUP_PROXY_TARGET || defaultTarget;

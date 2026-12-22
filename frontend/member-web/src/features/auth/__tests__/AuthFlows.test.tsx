@@ -322,20 +322,22 @@ describe('Member Web auth flows', () => {
   it('refreshes expired access token on 401 and retries the original request once', async () => {
     let calls = 0;
     const adapter: AxiosAdapter = async (config) => {
-      calls += 1;
-      if (calls === 1) {
-        throw {
-          isAxiosError: true,
-          config,
-          message: 'Unauthorized',
-          response: {
-            status: 401,
-            statusText: 'Unauthorized',
-            headers: {},
+      if (config.url === '/protected-retry') {
+        calls += 1;
+        if (calls === 1) {
+          throw {
+            isAxiosError: true,
             config,
-            data: { status: 401, code: 'TOKEN_EXPIRED', message: 'Expired.' },
-          },
-        };
+            message: 'Unauthorized',
+            response: {
+              status: 401,
+              statusText: 'Unauthorized',
+              headers: {},
+              config,
+              data: { status: 401, code: 'TOKEN_EXPIRED', message: 'Expired.' },
+            },
+          };
+        }
       }
       return {
         data: { ok: true },

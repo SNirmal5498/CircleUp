@@ -19,6 +19,21 @@ const sampleAlbum: AlbumResponse = {
   updatedAt: '2026-12-19T10:00:00Z',
 };
 
+import { AuthContext } from '../../../app/providers/authContext';
+import { groupsApi } from '../../groups/api/groupsApi';
+import type { GroupSummary } from '../../groups/types';
+
+const sampleGroup: GroupSummary = {
+  groupId: GROUP_ID,
+  name: 'Goa Trip Squad',
+  description: 'Trip planning',
+  createdByUserId: '33333333-3333-3333-3333-333333333333',
+  createdAt: '2026-12-19T10:00:00Z',
+  status: 'ACTIVE',
+  archivedAt: null,
+  updatedAt: '2026-12-19T10:00:00Z',
+};
+
 describe('MediaAlbumsPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -151,5 +166,52 @@ describe('MediaAlbumsPage', () => {
       expect(screen.queryByText('College Trip')).not.toBeInTheDocument();
     });
     expect(deleteSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads user groups into dropdown, auto-loads albums on select, and removes Agent 2 notice', async () => {
+    const groupsSpy = vi
+      .spyOn(groupsApi, 'listGroupsForMember')
+      .mockResolvedValue([sampleGroup]);
+    const listSpy = vi
+      .spyOn(mediaApi, 'listGroupAlbums')
+      .mockResolvedValue([sampleAlbum]);
+
+    const mockAuth = {
+      status: 'authenticated' as const,
+      isAuthenticated: true,
+      user: { id: '33333333-3333-3333-3333-333333333333', email: 'a@example.com', roles: ['ROLE_USER'] },
+      accessToken: 'tok',
+      hasRole: () => false,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      refreshSession: vi.fn(),
+      setSession: vi.fn(),
+      clearSession: vi.fn(),
+    };
+
+    render(
+      <AuthContext.Provider value={mockAuth}>
+        <MemoryRouter initialEntries={['/media']}>
+          <Routes>
+            <Route path="/media" element={<MediaAlbumsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.queryByText(/Agent 2/i)).not.toBeInTheDocument();
+
+    const select = await screen.findByLabelText('Select Group');
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'Goa Trip Squad' })).toBeInTheDocument();
+    });
+    expect(groupsSpy).toHaveBeenCalledWith('33333333-3333-3333-3333-333333333333');
+
+    fireEvent.change(select, { target: { value: GROUP_ID } });
+    await waitFor(() => {
+      expect(screen.getByText('College Trip')).toBeInTheDocument();
+    });
+    expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
   });
 });

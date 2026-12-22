@@ -143,8 +143,12 @@ public class AuthController {
 				response.user() != null ? response.user().id() : null,
 				httpRequest
 		);
-		if (response.user() != null && response.user().id() != null) {
-			userProfileSyncClient.syncAfterRegistration(response.user().id(), response.user().email());
+		if (response.user() != null && response.user().id() != null && response.accessToken() != null) {
+			userProfileSyncClient.syncAfterRegistration(
+					response.user().id(),
+					response.user().email(),
+					response.accessToken()
+			);
 		}
 		return builder.body(response);
 	}
