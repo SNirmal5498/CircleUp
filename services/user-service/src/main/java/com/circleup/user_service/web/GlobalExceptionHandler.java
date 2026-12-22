@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -13,6 +14,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 
 import com.circleup.user_service.exception.EmailAlreadyInUseException;
+import com.circleup.user_service.exception.UserAlreadyExistsException;
 import com.circleup.user_service.exception.UserNotFoundException;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,10 +33,22 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", ex.getMessage(), request, null);
     }
 
+    @ExceptionHandler(UserAlreadyExistsException.class)
+    public ResponseEntity<ErrorResponse> handleUserAlreadyExists(UserAlreadyExistsException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "USER_ALREADY_EXISTS", ex.getMessage(), request, null);
+    }
+
     @ExceptionHandler(EmailAlreadyInUseException.class)
     public ResponseEntity<ErrorResponse> handleEmailInUse(EmailAlreadyInUseException ex,
             HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "EMAIL_ALREADY_IN_USE", ex.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage(), request, null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

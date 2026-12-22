@@ -1,50 +1,30 @@
-# Profile Feature — Integration Handoff (Agent 2 → Agent 1)
+# Profile Feature — Integration Notes (Agent 2)
 
-## Export
+## Route & Export
 
-- Page component: `ProfilePage`
-- Location: `frontend/member-web/src/features/profile/ProfilePage.tsx`
-- Props: `userId: string` — the User Service profile identifier to display.
+- Page component: `ProfilePage` (`frontend/member-web/src/features/profile/ProfilePage.tsx`)
+- Already registered at `/profile` inside `ProtectedRoute` in `src/app/routes.tsx`.
+- Props: `userId: string` (authenticated `AuthUser.id` / JWT `sub`), optional `fallbackEmail?: string`.
 
-## Requested route registration
+## Backend APIs Used (User Service, port 8081)
 
-- Path: `/profile`
-- Placement: inside the existing `ProtectedRoute` branch of
-  `src/app/routes.tsx` (profile access requires an authenticated session).
-- Suggested element wiring: pass the authenticated user's identifier, e.g.
-  `<ProfilePage userId={user.id} />` once the Auth contract guarantees that
-  `AuthUser.id` is the User Service profile id.
-- Navigation: enable the "Profile" slot in
-  `src/app/layout/navItems.ts` (move it from PLANNED_FEATURE_SLOTS to
-  REGISTERED_NAV_ITEMS with `{ label: 'Profile', to: '/profile' }`).
+- `GET /api/users/me` → `200` `{ userId, fullName, email, bio, profileImage }` (uses verified JWT `sub`).
+- `GET /api/users/{userId}` → `200` (exported as `fetchUserProfile` for reading another member's profile).
+- `POST /api/users` → `201` (body `{ fullName, email, bio?, profileImage? }`; backend derives `userId` from JWT `sub`, `409` on duplicate).
+- `PUT /api/users/{userId}` → `200` (partial update; owner or `ROLE_ADMIN`, `403` otherwise; email is read-only).
 
-## Required backend APIs (User Service, Agent 2-owned)
+## Auth Service JWT Contract (Verified)
 
-- `GET /api/users/{userId}` → 200 `{ userId, fullName, email, bio, profileImage }`
-- `PUT /api/users/{userId}` → 200 same shape; body
-  `{ fullName?, bio?, profileImage? }` (omitted fields keep stored values;
-  email is not updatable — owned by Auth Service).
-- Errors use the shared envelope; the shared axios client normalizes them to
-  `ApiClientError` with `message`/`details`.
+- Algorithm: `HS256` (raw UTF-8 `CIRCLEUP_JWT_SECRET`, min 32 bytes)
+- Issuer: `circleup-auth-service`
+- Token type claim: `tokenType` = `"ACCESS"`
+- Roles claim: `roles` (`ROLE_USER` / `ROLE_ADMIN`)
+- Token version claim: `ver` (read-only Redis `GET` on `${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}:tv:<lowercase-uuid>`)
 
-## Dependencies on Agent 1 / shared contracts
+## Error Handling
 
-1. Gateway routing of `/api/users/**` to user-service (port decision pending:
-   user-service currently runs on 8081, conflicting with auth-service; ADR
-   proposes 8082 and awaits team approval).
-2. Authentication contract: bearer token issuance/validation plus the
-   guarantee that the authenticated subject maps to the User Service
-   `userId`. Until then the page receives `userId` as a prop, and profile
-   creation after registration (POST /api/users) remains unimplemented by
-   design rather than guessing an identity linkage.
-
-## Feature internals (no shared-file changes made)
-
-- `api/profileApi.ts` calls the shared `httpClient` (paths without `/api`,
-  which the shared client prefixes).
-- `components/ProfileView.tsx` renders read-only details using shared `cu-*`
-  classes.
-- `components/ProfileEditForm.tsx` performs client-side validation mirroring
-  backend constraints and submits only changed fields.
-- `__tests__/ProfilePage.test.tsx` covers load, load-failure, save success
-  and validation-blocked submit paths with a mocked HTTP module.
+- `401` → session-expired/invalid notice.
+- `403` → permission-denied notice.
+- `404` on initial load → initializes profile via `POST /api/users` when `fallbackEmail` is present (retries `GET /api/users/me` on `409`).
+- `503` → temporary authentication-verification unavailability notice.
+- Timeout / network failures → danger notice with a **Try again** button.

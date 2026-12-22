@@ -35,8 +35,10 @@ already tested with Spring Boot 4.2.0.
 |---|---|
 | `spring-boot-starter-webmvc` | Embedded web server + Spring MVC annotations (`@RestController`, `@GetMapping`, ...) used by `UserController`. |
 | `spring-boot-starter-data-jpa` | Hibernate + Spring Data JPA: turns `UserRepository` method calls into SQL. |
+| `spring-boot-starter-data-redis` | Lettuce / `StringRedisTemplate` for read-only `GET` lookups of Auth Service token-version keys. |
 | `spring-boot-starter-validation` | Bean Validation (`@NotBlank`, `@Email`, `@Size`) enforced before controller bodies reach the service. |
-| `spring-boot-starter-security` | Keeps security enabled and stateless; the JWT wiring itself is a documented blocked integration point (see section 14). |
+| `spring-boot-starter-security` | Stateless security filter chain and authorization rules. |
+| `spring-boot-starter-security-oauth2-resource-server` | Spring Boot 4 modular starter providing Spring Security 7 OAuth2 Resource Server + Nimbus JOSE/JWT for local HS256 JWT verification. |
 | `spring-boot-starter-actuator` | Exposes `/actuator/health` for Docker Compose and CI readiness probes. |
 | `org.postgresql:postgresql` | JDBC driver translating Java calls into PostgreSQL's network protocol. |
 | `org.flywaydb:flyway-core` | Migration engine: applies versioned SQL files and remembers which ran. |
@@ -254,22 +256,68 @@ Validation failures return status 400, `code: VALIDATION_ERROR`, and a
 .\mvnw.cmd test
 ```
 
-## 14. Error handling and security
+## 14. Error handling, JWT security, and Redis revocation status
 
-Errors: services throw typed exceptions (`UserNotFoundException`,
-`EmailAlreadyInUseException`); `GlobalExceptionHandler` alone decides statuses
-(404/409/400/500) and renders the envelope, so no stack trace, SQL text or
-credential ever reaches a client.
+### Error handling
+Services throw typed exceptions (`UserNotFoundException`,
+`UserAlreadyExistsException`, `EmailAlreadyInUseException`, and Spring
+Security's `AccessDeniedException`); `GlobalExceptionHandler` decides HTTP
+statuses (`404` / `409` / `403` / `400` / `500`) and returns CircleUp's
+`ErrorResponse` JSON envelope. Security filter-chain failures (`401` and `403`,
+which happen before requests reach controllers) are formatted with the exact
+same envelope by `SecurityErrorResponseHandler`.
 
-Security: `SecurityConfig` keeps Spring Security enabled, stateless (bearer
-token model), CSRF-disabled (correct for a non-cookie JSON API), and permits
-`/actuator/health` plus `/api/users/**`. **JWT verification is not implemented
-and is deliberately marked in that class as a blocked integration point**: the
-signing key, issuer, audience and claim names are still only PROPOSED in ADR
-0001 §7.1. Once Auth publishes the contract, this configuration gains token
-verification, drops the broad permit rule, and enforces "token subject must
-equal the path `userId`" for writes. Until then the profile API must be treated
-as unauthenticated.
+### JWT verification (Auth Service HS256 contract)
+`SecurityConfig` enables stateless OAuth2 Resource Server JWT verification
+using Nimbus (`NimbusJwtDecoder`) and `CIRCLEUP_JWT_SECRET` (raw UTF-8, minimum
+32 bytes, never Base64-decoded, never logged, no insecure default).
+
+Every request to `/api/users/**` must carry a Bearer JWT passing:
+1. HS256 signature verification (other algorithms like `HS384`, `HS512`, `RS256`, `none` are rejected).
+2. Issuer validation (`circleup-auth-service`).
+3. Expiration validation with 60-second clock skew (`exp` required).
+4. Required `iat` claim (not in the future beyond 60-second clock skew).
+5. Canonical UUID `sub` and `jti` claims.
+6. Token type claim (`tokenType` = `ACCESS`, matching Auth Service `JwtService`).
+7. Non-negative integer `ver` claim.
+8. Non-empty `roles` JSON array containing only `ROLE_USER` or `ROLE_ADMIN`, converted into Spring Security authorities by `JwtRoleConverter`.
+9. Token version check against `TokenVersionStore` (runs only after claims pass).
+
+`/actuator/health` remains publicly accessible. `aud` and `email` are not required.
+
+### Profile identity and ownership rules
+- `POST /api/users`: derives `userId` from verified JWT `sub` (ignores any client-supplied `userId`), returns `409 USER_ALREADY_EXISTS` if a profile for that `sub` already exists.
+- `GET /api/users/me`: returns the authenticated caller's profile using verified JWT `sub`.
+- `GET /api/users/{userId}`: requires authentication; authenticated callers may read other profiles.
+- `PUT /api/users/{userId}`: allowed only when caller's verified `sub` equals `{userId}` OR caller has verified `ROLE_ADMIN`; otherwise returns `403 FORBIDDEN`.
+
+### Redis token-version validation (`ver`) — Confirmed Contract
+User Service performs a **read-only Redis `GET`** via `RedisTokenVersionStore`
+(Auth Service is the sole writer; User Service never writes, deletes, expires,
+or overwrites keys):
+
+- Connection env vars (defaults match `circleup-net`): `REDIS_HOST` (`redis`),
+  `REDIS_PORT` (`6379`), `REDIS_DATABASE` (`0`), optional `REDIS_PASSWORD`.
+- Key format: `${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}:tv:<canonical-lowercase-uuid>`.
+- Allowed stored value: decimal non-negative long string, or literal `DISABLED`.
+- Outcomes:
+  - Exact match (`token ver == redis ver`) → valid.
+  - Mismatch, `DISABLED`, missing key, or invalid/non-numeric value → HTTP `401` (`TOKEN_REVOKED`).
+  - Missing key is **never** treated as version `0`.
+  - Redis unavailable / connection error → HTTP `503` (`AUTH_REVOCATION_UNAVAILABLE`, no `WWW-Authenticate` header).
+
+### Remaining integration dependencies
+- Agent 1's Auth Service implementation carrying the JWT `ver` claim and Redis
+  token-version writer currently lives on branch `nirmal` and has not yet been
+  merged into `develop`.
+- Claim names `circleup.jwt.type-claim=tokenType`, `circleup.jwt.roles-claim=roles`,
+  and `circleup.jwt.version-claim=ver` match Auth Service `JwtService` and remain
+  configurable in `application.properties`.
+
+### Containerization
+`services/user-service/Dockerfile` provides a multi-stage Java 21 build running
+as a non-root user on port `8081` with no baked-in secrets. Supply `DB_*` and
+`CIRCLEUP_JWT_SECRET` at runtime.
 
 ## 15. Communication with other microservices
 

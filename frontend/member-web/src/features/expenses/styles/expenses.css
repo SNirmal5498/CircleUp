@@ -1,0 +1,444 @@
+.cu-expenses-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-6);
+}
+
+.cu-expenses-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cu-space-4);
+}
+
+.cu-expenses-title {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+.cu-expenses-subtitle {
+  margin: var(--cu-space-1) 0 0;
+}
+
+.cu-expenses-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--cu-space-3);
+}
+
+.cu-expenses-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-1);
+  min-width: 0;
+}
+
+.cu-expenses-field--grow {
+  flex: 1 1 260px;
+}
+
+.cu-expenses-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--cu-color-text);
+}
+
+.cu-expenses-required {
+  color: var(--cu-color-danger);
+  margin-left: 0.125rem;
+}
+
+.cu-expenses-input,
+.cu-expenses-select {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--cu-radius-sm);
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.cu-expenses-input:focus,
+.cu-expenses-select:focus {
+  outline: 2px solid var(--cu-color-primary-soft);
+  border-color: var(--cu-color-primary);
+}
+
+.cu-expenses-input--error {
+  border-color: var(--cu-color-danger);
+}
+
+.cu-expenses-input:disabled {
+  background-color: var(--cu-color-surface-muted);
+  color: var(--cu-color-text-muted);
+  cursor: not-allowed;
+}
+
+.cu-expenses-error-text {
+  font-size: 0.8125rem;
+  color: var(--cu-color-danger);
+  margin: 0;
+}
+
+.cu-expenses-hint {
+  font-size: 0.8125rem;
+  color: var(--cu-color-text-muted);
+  margin: 0;
+}
+
+.cu-expenses-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--cu-space-4);
+}
+
+.cu-expenses-stat-card {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-md);
+  padding: var(--cu-space-4) var(--cu-space-6);
+  box-shadow: var(--cu-shadow-sm);
+}
+
+.cu-expenses-stat-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--cu-color-text-muted);
+  margin: 0 0 var(--cu-space-1);
+}
+
+.cu-expenses-stat-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--cu-color-text);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.cu-expenses-recent-list {
+  list-style: none;
+  margin: var(--cu-space-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-2);
+}
+
+.cu-expenses-recent-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cu-space-3);
+  padding: var(--cu-space-2) var(--cu-space-3);
+  border-radius: var(--cu-radius-sm);
+  background-color: var(--cu-color-surface-muted);
+  font-size: 0.875rem;
+}
+
+.cu-expenses-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.cu-expenses-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.cu-expenses-table th,
+.cu-expenses-table td {
+  text-align: left;
+  padding: var(--cu-space-3) var(--cu-space-3);
+  border-bottom: 1px solid var(--cu-color-border);
+  vertical-align: middle;
+}
+
+.cu-expenses-table th {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cu-color-text-muted);
+  background-color: var(--cu-color-surface-muted);
+}
+
+.cu-expenses-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.cu-expenses-amount-cell {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cu-expenses-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cu-space-2);
+}
+
+.cu-btn--sm {
+  padding: 0.3125rem 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.cu-btn--danger {
+  background-color: var(--cu-color-danger);
+  border-color: var(--cu-color-danger);
+  color: #ffffff;
+}
+
+.cu-btn--danger:hover {
+  background-color: #b91c1c;
+}
+
+.cu-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.cu-badge--success {
+  background-color: var(--cu-color-success-soft);
+  color: var(--cu-color-success);
+}
+
+.cu-expenses-empty {
+  text-align: center;
+  padding: var(--cu-space-8) var(--cu-space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cu-space-3);
+}
+
+.cu-expenses-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--cu-space-4);
+  z-index: 50;
+}
+
+.cu-expenses-modal {
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-lg);
+  box-shadow: var(--cu-shadow-md);
+  width: 100%;
+  max-width: 720px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: var(--cu-space-6);
+}
+
+.cu-expenses-modal--narrow {
+  max-width: 460px;
+}
+
+.cu-expenses-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cu-space-3);
+  margin-bottom: var(--cu-space-4);
+}
+
+.cu-expenses-modal-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.cu-expenses-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cu-space-4);
+}
+
+.cu-expenses-form-full {
+  grid-column: 1 / -1;
+}
+
+.cu-expenses-split-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--cu-space-2);
+}
+
+.cu-expenses-split-tab {
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-sm);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+}
+
+.cu-expenses-split-tab--active {
+  background-color: var(--cu-color-primary-soft);
+  border-color: var(--cu-color-primary);
+  color: var(--cu-color-primary);
+  font-weight: 600;
+}
+
+.cu-expenses-participants-box {
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-md);
+  padding: var(--cu-space-4);
+  background-color: var(--cu-color-surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-3);
+}
+
+.cu-expenses-participant-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: var(--cu-space-2);
+  align-items: start;
+  background-color: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  border-radius: var(--cu-radius-sm);
+  padding: var(--cu-space-3);
+}
+
+.cu-expenses-participant-row--equal {
+  grid-template-columns: 1fr auto auto;
+}
+
+.cu-expenses-value-col {
+  width: 150px;
+}
+
+.cu-expenses-allocation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--cu-space-2);
+  font-size: 0.875rem;
+  padding-top: var(--cu-space-2);
+  border-top: 1px solid var(--cu-color-border);
+}
+
+.cu-expenses-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--cu-space-3);
+  margin-top: var(--cu-space-6);
+}
+
+.cu-expenses-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--cu-space-3);
+  margin-bottom: var(--cu-space-4);
+  padding: var(--cu-space-4);
+  border-radius: var(--cu-radius-md);
+  background-color: var(--cu-color-surface-muted);
+}
+
+.cu-expenses-meta-item dt {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--cu-color-text-muted);
+  font-weight: 600;
+}
+
+.cu-expenses-meta-item dd {
+  margin: 0.125rem 0 0;
+  font-size: 0.9375rem;
+  word-break: break-word;
+}
+
+.cu-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.cu-expenses-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cu-space-2);
+  border-bottom: 1px solid var(--cu-color-border);
+  padding-bottom: var(--cu-space-3);
+}
+
+.cu-expenses-tab {
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--cu-radius-sm);
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cu-expenses-tab--active {
+  background-color: var(--cu-color-primary-soft);
+  border-color: var(--cu-color-primary);
+  color: var(--cu-color-primary);
+  font-weight: 600;
+}
+
+.cu-expenses-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-4);
+}
+
+.cu-expenses-debt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-2);
+}
+
+.cu-expenses-debt-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cu-space-3);
+  padding: var(--cu-space-3) var(--cu-space-4);
+  border-radius: var(--cu-radius-sm);
+  border: 1px solid var(--cu-color-border);
+  background-color: var(--cu-color-surface-muted);
+}
+
+.cu-expenses-participant-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cu-space-4);
+}
+
+@media (max-width: 640px) {
+  .cu-expenses-form-grid,
+  .cu-expenses-split-tabs,
+  .cu-expenses-participant-row,
+  .cu-expenses-participant-row--equal {
+    grid-template-columns: 1fr;
+  }
+
+  .cu-expenses-value-col {
+    width: 100%;
+  }
+}

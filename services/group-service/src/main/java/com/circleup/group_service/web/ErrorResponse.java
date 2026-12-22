@@ -4,19 +4,35 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * JSON error envelope returned for every failed request, following the
- * error-response convention proposed in ADR 0001 section 7.2.
+ * JSON error envelope aligned with ADR 0001 Section 7.2.
  */
 public record ErrorResponse(
-        Instant timestamp,
-        int status,
-        String error,
-        String code,
-        String message,
-        String path,
-        List<FieldErrorItem> details
+		Instant timestamp,
+		int status,
+		String error,
+		String code,
+		String message,
+		String path,
+		List<FieldErrorItem> details,
+		String correlationId
 ) {
 
-    public record FieldErrorItem(String field, String message) {
-    }
+	public ErrorResponse {
+		details = details == null ? List.of() : List.copyOf(details);
+	}
+
+	public ErrorResponse(
+			Instant timestamp,
+			int status,
+			String error,
+			String code,
+			String message,
+			String path,
+			List<FieldErrorItem> details
+	) {
+		this(timestamp, status, error, code, message, path, details, null);
+	}
+
+	public record FieldErrorItem(String field, String message) {
+	}
 }

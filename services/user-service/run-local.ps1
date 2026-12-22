@@ -1,14 +1,16 @@
 # run-local.ps1 — User Service local launcher.
 #
 # Purpose:
-#   Loads ONLY these five variables from the private root .env file
-#   into this process's environment, then starts user-service with Maven.
-#     DB_HOST, DB_PORT, DB_NAME, USER_DB_USERNAME, USER_DB_PASSWORD
+#   Loads six REQUIRED variables from the private root .env file and optionally
+#   passes through five Redis variables into this process's environment, then
+#   starts user-service with Maven.
+#     Required: DB_HOST, DB_PORT, DB_NAME, USER_DB_USERNAME, USER_DB_PASSWORD, CIRCLEUP_JWT_SECRET
+#     Optional: REDIS_HOST, REDIS_PORT, REDIS_DATABASE, REDIS_PASSWORD, AUTH_REFRESH_TOKEN_KEY_PREFIX
 #
 # Safety rules honoured by this script:
-#   * The .env file is never printed, echoed, or logged.
-#   * Only the five variable names above are read; all other .env entries
-#     (for example other agents' credentials) are ignored.
+#   * The .env file and variable values are never printed, echoed, or logged.
+#   * Only the eleven allowlisted variable names above are read; all other .env
+#     entries (for example other agents' credentials) are ignored.
 #   * The script itself contains no secrets, so it is safe to commit.
 #   * The root .env and .env.example are never modified.
 #
@@ -28,7 +30,8 @@ if (-not (Test-Path $envFile)) {
     exit 1
 }
 
-$required = @('DB_HOST', 'DB_PORT', 'DB_NAME', 'USER_DB_USERNAME', 'USER_DB_PASSWORD')
+$required = @('DB_HOST', 'DB_PORT', 'DB_NAME', 'USER_DB_USERNAME', 'USER_DB_PASSWORD', 'CIRCLEUP_JWT_SECRET')
+$optional = @('REDIS_HOST', 'REDIS_PORT', 'REDIS_DATABASE', 'REDIS_PASSWORD', 'AUTH_REFRESH_TOKEN_KEY_PREFIX')
 
 Get-Content -LiteralPath $envFile | ForEach-Object {
     $line = $_.Trim()
@@ -42,14 +45,23 @@ Get-Content -LiteralPath $envFile | ForEach-Object {
     } elseif ($val.StartsWith("'") -and $val.EndsWith("'")) {
         $val = $val.Substring(1, $val.Length - 2)
     }
-    if ($required -contains $key) {
+    if (($required -contains $key) -or ($optional -contains $key)) {
         Set-Item -Path ('Env:' + $key) -Value $val
     }
 }
 
-$missing = @($required | Where-Object { -not (Get-Item ('Env:' + $_) -ErrorAction SilentlyContinue) })
+$missing = @($required | Where-Object {
+    $item = Get-Item ('Env:' + $_) -ErrorAction SilentlyContinue
+    (-not $item) -or [string]::IsNullOrWhiteSpace($item.Value)
+})
 if ($missing.Count -gt 0) {
-    Write-Error ('Missing required variables in .env: ' + ($missing -join ', '))
+    Write-Error ('Missing or empty required variables in .env: ' + ($missing -join ', '))
+    exit 1
+}
+
+$jwtSecretBytes = [System.Text.Encoding]::UTF8.GetByteCount((Get-Item 'Env:CIRCLEUP_JWT_SECRET').Value)
+if ($jwtSecretBytes -lt 32) {
+    Write-Error 'CIRCLEUP_JWT_SECRET must be at least 32 UTF-8 bytes.'
     exit 1
 }
 

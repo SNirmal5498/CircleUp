@@ -3,7 +3,11 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
-import { mediaApi, uploadFileToPresignedUrl } from '../api/mediaApi';
+import {
+  downloadFileFromPresignedUrl,
+  mediaApi,
+  uploadFileToPresignedUrl,
+} from '../api/mediaApi';
 import { MediaGrid } from '../components/MediaGrid';
 import { UploadDropzone } from '../components/UploadDropzone';
 import type { AlbumResponse, MediaItemResponse } from '../types/media';
@@ -218,6 +222,11 @@ export function AlbumDetailPage() {
     try {
       await uploadFileToPresignedUrl(uploadUrl, file, requiredHeaders);
     } catch (error) {
+      try {
+        await mediaApi.cancelUpload(mediaId);
+      } catch {
+        // Best-effort cleanup so the original upload failure remains visible.
+      }
       setUploadStage('idle');
       setActionError(
         presentMediaError(error, 'Failed to upload file directly to object storage.'),
@@ -256,9 +265,9 @@ export function AlbumDetailPage() {
     setActionError(null);
     try {
       const download = await mediaApi.getDownloadUrl(item.id);
-      window.open(download.downloadUrl, '_blank', 'noopener,noreferrer');
+      await downloadFileFromPresignedUrl(download.downloadUrl, item.originalFilename);
     } catch (error) {
-      setActionError(presentMediaError(error, 'Unable to generate download URL.'));
+      setActionError(presentMediaError(error, 'Unable to download media file.'));
     }
   }
 

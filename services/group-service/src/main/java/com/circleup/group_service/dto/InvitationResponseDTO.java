@@ -9,6 +9,7 @@ public record InvitationResponseDTO(
         String inviteeUserId,
         String invitedByUserId,
         String status,
-        Instant createdAt
+        Instant createdAt,
+        Instant updatedAt
 ) {
 }

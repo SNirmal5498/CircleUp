@@ -3,17 +3,24 @@ import type { AxiosResponse } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { httpClient } from '../../../shared/api/httpClient';
 import { GroupsPage } from '../GroupsPage';
+import { clearMemberProfileCache } from '../utils/memberProfiles';
 import type { GroupDetails, GroupSummary } from '../types';
 
 vi.mock('../../../shared/api/httpClient', () => ({
   httpClient: {
     get: vi.fn(),
     post: vi.fn(),
+    put: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
   },
 }));
 
 const mockedGet = vi.mocked(httpClient.get);
 const mockedPost = vi.mocked(httpClient.post);
+const mockedPut = vi.mocked(httpClient.put);
+const mockedPatch = vi.mocked(httpClient.patch);
+const mockedDelete = vi.mocked(httpClient.delete);
 
 function summary(overrides: Partial<GroupSummary> = {}): GroupSummary {
   return {
@@ -47,8 +54,12 @@ function resolvedWith<T>(data: T): AxiosResponse<T> {
 
 describe('GroupsPage', () => {
   beforeEach(() => {
+    clearMemberProfileCache();
     mockedGet.mockReset();
     mockedPost.mockReset();
+    mockedPut.mockReset();
+    mockedPatch.mockReset();
+    mockedDelete.mockReset();
   });
 
   it('loads the member groups list and renders group names', async () => {
@@ -86,30 +97,111 @@ describe('GroupsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('fetches and displays group details with members when a group is selected', async () => {
-    mockedGet.mockResolvedValueOnce(resolvedWith([summary()]));
-    mockedGet.mockResolvedValueOnce(resolvedWith(details()));
+  it('resolves member profiles to display names, emails, initials, and role badges', async () => {
+    const ownerUuid = 'd7298c36-1300-477b-a264-8150dcaa7c28';
+    const memberUuid = 'a1b2c3d4-5678-4abc-9def-1234567890ab';
 
-    render(<GroupsPage memberUserId="user-1" />);
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        return Promise.resolve(resolvedWith([summary()]));
+      }
+      if (url === '/groups/g1') {
+        return Promise.resolve(
+          resolvedWith(
+            details({
+              createdByUserId: ownerUuid,
+              members: [
+                { userId: ownerUuid, role: 'OWNER', memberSince: '2026-12-18T04:00:00Z' },
+                { userId: memberUuid, role: 'MEMBER', memberSince: '2026-12-18T05:00:00Z' },
+              ],
+            }),
+          ),
+        );
+      }
+      if (url === `/users/${ownerUuid}`) {
+        return Promise.resolve(
+          resolvedWith({
+            userId: ownerUuid,
+            fullName: 'Nirmal Kumar',
+            email: 'nirmal@circleup.test',
+            bio: null,
+            profileImage: null,
+          }),
+        );
+      }
+      if (url === `/users/${memberUuid}`) {
+        return Promise.resolve(
+          resolvedWith({
+            userId: memberUuid,
+            fullName: 'Asha Rao',
+            email: 'asha@circleup.test',
+            bio: null,
+            profileImage: null,
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    render(<GroupsPage memberUserId={ownerUuid} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Hiking Club/ }));
 
-    await waitFor(() => {
-      expect(mockedGet).toHaveBeenCalledWith('/groups/g1');
-    });
-
-    expect(await screen.findByText('user-2')).toBeInTheDocument();
+    expect(await screen.findByText('Nirmal Kumar')).toBeInTheDocument();
+    expect(screen.getByText('nirmal@circleup.test')).toBeInTheDocument();
+    expect(screen.getByText('NK')).toBeInTheDocument();
+    expect(screen.getByText('Asha Rao')).toBeInTheDocument();
+    expect(screen.getByText('asha@circleup.test')).toBeInTheDocument();
+    expect(screen.getByText('AR')).toBeInTheDocument();
+    expect(screen.queryByText(ownerUuid)).not.toBeInTheDocument();
+    expect(screen.queryByText(memberUuid)).not.toBeInTheDocument();
     expect(screen.getAllByText('OWNER').length).toBeGreaterThan(0);
     expect(screen.getByText('2 members')).toBeInTheDocument();
   });
 
+  it('uses a friendly shortened fallback when profile lookup fails', async () => {
+    const ownerUuid = 'd7298c36-1300-477b-a264-8150dcaa7c28';
+
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        return Promise.resolve(resolvedWith([summary()]));
+      }
+      if (url === '/groups/g1') {
+        return Promise.resolve(
+          resolvedWith(
+            details({
+              createdByUserId: ownerUuid,
+              members: [
+                { userId: ownerUuid, role: 'OWNER', memberSince: '2026-12-18T04:00:00Z' },
+              ],
+            }),
+          ),
+        );
+      }
+      return Promise.reject(new Error('Profile not found'));
+    });
+
+    render(<GroupsPage memberUserId={ownerUuid} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Hiking Club/ }));
+
+    expect(await screen.findByText('Member d7298c36')).toBeInTheDocument();
+    expect(screen.queryByText(ownerUuid)).not.toBeInTheDocument();
+    expect(screen.getByText('OWNER')).toBeInTheDocument();
+    expect(screen.getByText('1 member')).toBeInTheDocument();
+  });
+
   it('creates a group through the API, refreshes the list, and shows success feedback', async () => {
     const created = details({ groupId: 'g3', name: 'New Crew' });
-    mockedGet.mockResolvedValueOnce(resolvedWith([summary()]));
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        return Promise.resolve(
+          resolvedWith([summary(), summary({ groupId: 'g3', name: 'New Crew' })]),
+        );
+      }
+      return Promise.reject(new Error('Profile unavailable'));
+    });
     mockedPost.mockResolvedValueOnce(resolvedWith(created));
-    mockedGet.mockResolvedValueOnce(
-      resolvedWith([summary(), summary({ groupId: 'g3', name: 'New Crew' })]),
-    );
 
     render(<GroupsPage memberUserId="user-1" />);
 
@@ -130,10 +222,7 @@ describe('GroupsPage', () => {
     });
 
     expect(await screen.findByText(/"New Crew" was created/)).toBeInTheDocument();
-    await waitFor(() => {
-      expect(mockedGet).toHaveBeenCalledTimes(2);
-    });
-    expect(await screen.findByText('user-2')).toBeInTheDocument();
+    expect(await screen.findByText('Member user-2')).toBeInTheDocument();
   });
 
   it('blocks submit with an inline message when the group name is blank', async () => {
@@ -148,5 +237,178 @@ describe('GroupsPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Group name is required.');
     expect(mockedPost).not.toHaveBeenCalled();
+  });
+
+  it('updates an existing group via PUT without creating a duplicate group', async () => {
+    const initialSummary = summary({
+      groupId: 'g-friends',
+      name: 'CircleUp Friends',
+      description: 'Old description',
+    });
+    const initialDetails = details({
+      groupId: 'g-friends',
+      name: 'CircleUp Friends',
+      description: 'Old description',
+    });
+    const updatedDetails = details({
+      groupId: 'g-friends',
+      name: 'CircleUp Friends Updated',
+      description: 'Updated description',
+    });
+    const updatedSummary = summary({
+      groupId: 'g-friends',
+      name: 'CircleUp Friends Updated',
+      description: 'Updated description',
+    });
+
+    let listCallCount = 0;
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        listCallCount += 1;
+        return Promise.resolve(resolvedWith([listCallCount === 1 ? initialSummary : updatedSummary]));
+      }
+      if (url === '/groups/g-friends') {
+        return Promise.resolve(resolvedWith(initialDetails));
+      }
+      return Promise.reject(new Error('Profile unavailable'));
+    });
+    mockedPut.mockResolvedValueOnce(resolvedWith(updatedDetails));
+
+    render(<GroupsPage memberUserId="user-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /CircleUp Friends/ }));
+    expect(await screen.findByRole('button', { name: 'Edit group' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit group' }));
+    fireEvent.change(screen.getByLabelText('Group name'), {
+      target: { value: 'CircleUp Friends Updated' },
+    });
+    fireEvent.change(screen.getByLabelText('Description'), {
+      target: { value: 'Updated description' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(mockedPut).toHaveBeenCalledWith('/groups/g-friends', {
+        name: 'CircleUp Friends Updated',
+        description: 'Updated description',
+      });
+    });
+    expect(mockedPost).not.toHaveBeenCalled();
+
+    expect(await screen.findByText('Group "CircleUp Friends Updated" was updated.')).toBeInTheDocument();
+    expect(screen.getByText('Updated description')).toBeInTheDocument();
+    expect(screen.getByText('OWNER')).toBeInTheDocument();
+    expect(screen.getByText('2 members')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to my groups' }));
+    expect(await screen.findByText('1 groups')).toBeInTheDocument();
+    expect(screen.getByText('CircleUp Friends Updated')).toBeInTheDocument();
+  });
+
+  it('blocks edit submit on blank name and surfaces PUT API errors', async () => {
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        return Promise.resolve(resolvedWith([summary({ groupId: 'g1', name: 'Hiking Club' })]));
+      }
+      if (url === '/groups/g1') {
+        return Promise.resolve(resolvedWith(details({ groupId: 'g1', name: 'Hiking Club' })));
+      }
+      return Promise.reject(new Error('Profile unavailable'));
+    });
+    mockedPut.mockRejectedValueOnce(new Error('Only owners can edit this group.'));
+
+    render(<GroupsPage memberUserId="user-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Hiking Club/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit group' }));
+
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Group name is required.');
+    expect(mockedPut).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Hiking Club 2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Only owners can edit this group.')).toBeInTheDocument();
+  });
+
+  it('supports owner archive, invite member, role update, remove member, and leave flows', async () => {
+    const inviteeUuid = '11111111-2222-3333-4444-555555555555';
+    const baseDetails = details({
+      groupId: 'g1',
+      name: 'Crew',
+      status: 'ACTIVE',
+      members: [
+        { userId: 'user-1', role: 'OWNER', memberSince: '2026-12-18T04:00:00Z' },
+        { userId: 'user-2', role: 'MEMBER', memberSince: '2026-12-18T05:00:00Z' },
+      ],
+    });
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        return Promise.resolve(resolvedWith([summary({ groupId: 'g1', name: 'Crew' })]));
+      }
+      if (url === '/groups/g1') {
+        return Promise.resolve(resolvedWith(baseDetails));
+      }
+      return Promise.reject(new Error('Profile unavailable'));
+    });
+    mockedPost.mockImplementation((url) => {
+      if (url === '/groups/g1/invitations') {
+        return Promise.resolve(
+          resolvedWith({
+            invitationId: 'inv-9',
+            groupId: 'g1',
+            inviteeUserId: inviteeUuid,
+            invitedByUserId: 'user-1',
+            status: 'PENDING',
+            createdAt: '2026-12-18T06:00:00Z',
+          }),
+        );
+      }
+      if (url === '/groups/g1/archive') {
+        return Promise.resolve(resolvedWith({ ...baseDetails, status: 'ARCHIVED' }));
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+    mockedPatch.mockResolvedValueOnce(
+      resolvedWith({ userId: 'user-2', role: 'OWNER', memberSince: '2026-12-18T05:00:00Z' }),
+    );
+    mockedDelete.mockResolvedValueOnce(resolvedWith(undefined));
+
+    render(<GroupsPage memberUserId="user-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Crew/ }));
+    expect(await screen.findByRole('button', { name: 'Archive group' })).toBeInTheDocument();
+
+    // Send invitation
+    fireEvent.change(screen.getByLabelText('Invitee user ID'), { target: { value: inviteeUuid } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }));
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith('/groups/g1/invitations', {
+        inviteeUserId: inviteeUuid,
+      });
+    });
+    expect(await screen.findByText('Invitation sent.')).toBeInTheDocument();
+
+    // Promote member
+    fireEvent.click(screen.getByRole('button', { name: /Change role for Member user-2 to OWNER/ }));
+    await waitFor(() => {
+      expect(mockedPatch).toHaveBeenCalledWith('/groups/g1/members/user-2/role', { role: 'OWNER' });
+    });
+
+    // Remove member
+    fireEvent.click(screen.getByRole('button', { name: /Remove Member user-2 from group/ }));
+    await waitFor(() => {
+      expect(mockedDelete).toHaveBeenCalledWith('/groups/g1/members/user-2');
+    });
+
+    // Archive group with confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Archive group' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm archive' }));
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith('/groups/g1/archive');
+    });
+    expect(await screen.findByText(/This group is archived/)).toBeInTheDocument();
   });
 });

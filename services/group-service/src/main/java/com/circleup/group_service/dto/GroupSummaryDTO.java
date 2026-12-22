@@ -8,6 +8,9 @@ public record GroupSummaryDTO(
         String name,
         String description,
         String createdByUserId,
-        Instant createdAt
+        Instant createdAt,
+        String status,
+        Instant archivedAt,
+        Instant updatedAt
 ) {
 }

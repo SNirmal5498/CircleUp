@@ -197,6 +197,128 @@ services:
       start_period: 45s
       retries: 3
 
+  group-service:
+    build:
+      context: ./services/group-service
+      dockerfile: Dockerfile
+    image: circleup-group-service:1.0
+    container_name: circleup-group
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      # Shared PostgreSQL database with isolated 'group_service' schema (no separate DB)
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      USER_DB_USERNAME: ${USER_DB_USERNAME}
+      USER_DB_PASSWORD: ${USER_DB_PASSWORD}
+      GROUP_FLYWAY_CREATE_SCHEMAS: ${GROUP_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Redis connection for mandatory fail-closed token-version verification
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  expense-service:
+    build:
+      context: ./services/expense-service
+      dockerfile: Dockerfile
+    image: circleup-expense-service:1.0
+    container_name: circleup-expense
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${EXPENSE_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'expense_service' schema
+      EXPENSE_DB_URL: ${EXPENSE_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=expense_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      EXPENSE_DB_USERNAME: ${EXPENSE_DB_USERNAME}
+      EXPENSE_DB_PASSWORD: ${EXPENSE_DB_PASSWORD}
+      EXPENSE_FLYWAY_CREATE_SCHEMAS: ${EXPENSE_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Redis connection for mandatory fail-closed token-version verification
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_USERNAME: ${REDIS_USERNAME:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Group Service membership integration (internal Docker network)
+      GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  user-service:
+    build:
+      context: ./services/user-service
+      dockerfile: Dockerfile
+    image: circleup-user-service:latest
+    container_name: circleup-user
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      USER_DB_USERNAME: ${USER_DB_USERNAME}
+      USER_DB_PASSWORD: ${USER_DB_PASSWORD}
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET:?CIRCLEUP_JWT_SECRET must be set in the root .env}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      AUTH_REFRESH_TOKEN_KEY_PREFIX: ${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}
+    ports:
+      - "127.0.0.1:8081:8081"
+    networks:
+      - circleup-net
+
   gateway:
     build:
       context: ./gateway/nginx
@@ -222,6 +344,7 @@ services:
       USER_UPSTREAM_HOST: ${USER_UPSTREAM_HOST:-circleup-user}
       GROUP_UPSTREAM_HOST: ${GROUP_UPSTREAM_HOST:-circleup-group}
       MEDIA_UPSTREAM_HOST: ${MEDIA_UPSTREAM_HOST:-circleup-media}
+      EXPENSE_UPSTREAM_HOST: ${EXPENSE_UPSTREAM_HOST:-circleup-expense}
     networks:
       - circleup-net
     healthcheck:

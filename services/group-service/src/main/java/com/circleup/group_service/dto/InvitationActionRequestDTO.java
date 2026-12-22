@@ -1,15 +1,11 @@
 package com.circleup.group_service.dto;
 
-import jakarta.validation.constraints.NotBlank;
-
 /**
- * Request body for accepting or rejecting an invitation.
- * actingUserId names the caller and is currently an UNVERIFIED payload
- * value; the invitation target check becomes cryptographic with JWT.
+ * Optional request body for invitation actions.
+ * Caller identity is always derived from the validated JWT subject; actingUserId is ignored if supplied.
  */
-public record InvitationActionRequestDTO(
-
-        @NotBlank(message = "actingUserId must not be blank")
-        String actingUserId
-) {
+public record InvitationActionRequestDTO(String actingUserId) {
+    public InvitationActionRequestDTO() {
+        this(null);
+    }
 }
