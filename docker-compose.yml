@@ -312,6 +312,33 @@ services:
       start_period: 45s
       retries: 3
 
+  user-service:
+    build:
+      context: ./services/user-service
+      dockerfile: Dockerfile
+    image: circleup-user-service:latest
+    container_name: circleup-user
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      USER_DB_USERNAME: ${USER_DB_USERNAME}
+      USER_DB_PASSWORD: ${USER_DB_PASSWORD}
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET:?CIRCLEUP_JWT_SECRET must be set in the root .env}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      AUTH_REFRESH_TOKEN_KEY_PREFIX: ${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}
+    ports:
+      - "127.0.0.1:8081:8081"
+    networks:
+      - circleup-net
+
   gateway:
     build:
       context: ./gateway/nginx

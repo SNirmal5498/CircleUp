@@ -1,26 +1,31 @@
 import { useEffect, useState } from 'react';
-import { StatusNotice } from '../../shared/components/StatusNotice';
 import { ApiClientError } from '../../shared/api/apiError';
+import { PageHeader } from '../../shared/components/PageHeader';
+import { StatusNotice } from '../../shared/components/StatusNotice';
 import {
   PROFILE_REQUEST_TIMEOUT_MS,
   createUserProfile,
-  fetchUserProfile,
+  fetchCurrentUserProfile,
   updateUserProfile,
 } from './api/profileApi';
-import { ProfileView } from './components/ProfileView';
 import { ProfileEditForm } from './components/ProfileEditForm';
+import { ProfileView } from './components/ProfileView';
 import type { UserProfile, UserProfileUpdateRequest } from './types';
 
 interface ProfilePageProps {
   /**
-   * Identifier of the profile to display (matches authenticated AuthUser.id).
+   * Identifier of the authenticated user (matches AuthUser.id / JWT sub).
    */
   userId: string;
   /**
    * Optional authenticated email used only to initialize a missing User Service
-   * profile row when GET /api/users/{userId} returns 404 for an existing Auth user.
+   * profile row when GET /api/users/me returns 404 for an existing Auth user.
    */
   fallbackEmail?: string;
+}
+
+function sameUserId(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 function deriveDisplayName(email: string): string {
@@ -31,17 +36,39 @@ function deriveDisplayName(email: string): string {
   return cleaned.length > 0 ? cleaned : 'CircleUp Member';
 }
 
+function formatProfileError(error: unknown, fallbackMessage: string): string {
+  if (error instanceof ApiClientError) {
+    if (error.status === 401) {
+      return 'Your session has expired or is invalid. Please sign in again.';
+    }
+    if (error.status === 403) {
+      return 'You do not have permission to perform this action.';
+    }
+    if (error.status === 503) {
+      return 'Authentication verification is temporarily unavailable. Please try again shortly.';
+    }
+    if (error.message.trim().length > 0) {
+      return error.message;
+    }
+  }
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message;
+  }
+  return fallbackMessage;
+}
+
 type LoadState = 'loading' | 'ready' | 'error';
 
 /**
  * Profile feature page: owns the loading/ready/error state machine, edit
- * toggle, save orchestration and user-facing notices. All HTTP concerns stay
- * inside profileApi.ts; rendering stays in ProfileView/ProfileEditForm.
+ * toggle, save orchestration and user-facing notices. Uses GET /api/users/me
+ * and POST /api/users so identity always comes from the verified JWT subject.
  */
 export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [loadError, setLoadError] = useState<string>('');
+  const [reloadTick, setReloadTick] = useState(0);
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -59,9 +86,6 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
 
     const timeoutHandle = window.setTimeout(() => {
       timedOut = true;
-      console.warn('[ProfilePage] profile load timed out', {
-        timeoutMs: PROFILE_REQUEST_TIMEOUT_MS,
-      });
       controller.abort();
       if (!cancelled) {
         setProfile(null);
@@ -70,22 +94,13 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
       }
     }, PROFILE_REQUEST_TIMEOUT_MS);
 
-    const finalizeError = (phase: string, error: unknown, fallbackMessage: string) => {
-      const apiError = error instanceof ApiClientError ? error : null;
-      console.warn('[ProfilePage] transition -> error', {
-        phase,
-        status: apiError?.status ?? 0,
-        code: apiError?.code ?? 'UNKNOWN',
-        timedOut,
-      });
+    const finalizeError = (error: unknown, fallbackMessage: string) => {
       if (!cancelled) {
         setProfile(null);
         setLoadError(
           timedOut
             ? 'Profile request timed out. Please refresh or try again.'
-            : error instanceof Error && error.message.trim().length > 0
-              ? error.message
-              : fallbackMessage,
+            : formatProfileError(error, fallbackMessage),
         );
         setLoadState('error');
       }
@@ -94,27 +109,23 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
     const loadProfile = async () => {
       setLoadState('loading');
       setLoadError('');
-      console.info('[ProfilePage] transition -> loading (GET /api/users/{id})');
       try {
-        const loaded = await fetchUserProfile(userId, controller.signal);
+        const loaded = await fetchCurrentUserProfile(controller.signal);
         if (cancelled) {
           return;
         }
         if (!loaded || typeof loaded.userId !== 'string') {
-          console.warn('[ProfilePage] transition -> error (invalid GET payload)');
           setProfile(null);
           setLoadError('User Service returned an invalid profile response.');
           setLoadState('error');
           return;
         }
-        if (loaded.userId !== userId) {
-          console.warn('[ProfilePage] transition -> error (GET userId mismatch)');
+        if (!sameUserId(loaded.userId, userId)) {
           setProfile(null);
           setLoadError('User Service returned a profile with a mismatched user ID.');
           setLoadState('error');
           return;
         }
-        console.info('[ProfilePage] transition -> ready (GET 200, idMatch=true)');
         setProfile(loaded);
         setLoadState('ready');
         setEditing(false);
@@ -130,11 +141,9 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
           fallbackEmail &&
           fallbackEmail.trim().length > 0
         ) {
-          console.info('[ProfilePage] GET returned 404 -> initializing via POST /api/users');
           try {
             const initialized = await createUserProfile(
               {
-                userId,
                 fullName: deriveDisplayName(fallbackEmail),
                 email: fallbackEmail.trim(),
               },
@@ -144,22 +153,19 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
               return;
             }
             if (!initialized || typeof initialized.userId !== 'string') {
-              console.warn('[ProfilePage] transition -> error (invalid POST payload)');
               setProfile(null);
               setLoadError('User Service returned an invalid response when creating the profile.');
               setLoadState('error');
               return;
             }
-            if (initialized.userId !== userId) {
-              console.warn('[ProfilePage] transition -> error (POST userId mismatch)');
+            if (!sameUserId(initialized.userId, userId)) {
               setProfile(null);
               setLoadError(
-                'User Service did not preserve the authenticated user ID when creating the profile. Please restart User Service with the latest code.',
+                'User Service did not preserve the authenticated user ID when creating the profile.',
               );
               setLoadState('error');
               return;
             }
-            console.info('[ProfilePage] transition -> ready (POST 201, idMatch=true)');
             setProfile(initialized);
             setLoadState('ready');
             setEditing(false);
@@ -174,20 +180,17 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
               return;
             }
             if (createError instanceof ApiClientError && createError.status === 409) {
-              console.info('[ProfilePage] POST returned 409 -> retrying GET /api/users/{id}');
               try {
-                const refetched = await fetchUserProfile(userId, controller.signal);
+                const refetched = await fetchCurrentUserProfile(controller.signal);
                 if (cancelled) {
                   return;
                 }
-                if (!refetched || refetched.userId !== userId) {
-                  console.warn('[ProfilePage] transition -> error (retry GET userId mismatch)');
+                if (!refetched || !sameUserId(refetched.userId, userId)) {
                   setProfile(null);
                   setLoadError('User Service returned a profile with a mismatched user ID.');
                   setLoadState('error');
                   return;
                 }
-                console.info('[ProfilePage] transition -> ready (retry GET 200, idMatch=true)');
                 setProfile(refetched);
                 setLoadState('ready');
                 setEditing(false);
@@ -199,11 +202,16 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
                   createError.message && createError.message.trim().length > 0
                     ? `${createError.message} An existing profile row for this email uses a different user ID.`
                     : 'A profile with this email already exists for a different user ID.';
-                finalizeError('retry_get', refetchError instanceof ApiClientError && refetchError.status === 404 ? new Error(message) : refetchError, message);
+                finalizeError(
+                  refetchError instanceof ApiClientError && refetchError.status === 404
+                    ? new Error(message)
+                    : refetchError,
+                  message,
+                );
                 return;
               }
             }
-            finalizeError('post_create', createError, 'Unable to initialize profile.');
+            finalizeError(createError, 'Unable to initialize profile.');
             return;
           }
         }
@@ -213,7 +221,6 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
           (!fallbackEmail || fallbackEmail.trim().length === 0)
         ) {
           finalizeError(
-            'get_profile_no_email',
             new Error(
               'No profile exists yet for this account, and the current session has no email to initialize it. Please sign out and sign in again.',
             ),
@@ -221,7 +228,7 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
           );
           return;
         }
-        finalizeError('get_profile', error, 'Unable to load profile.');
+        finalizeError(error, 'Unable to load profile.');
       } finally {
         window.clearTimeout(timeoutHandle);
       }
@@ -234,12 +241,19 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
       window.clearTimeout(timeoutHandle);
       controller.abort();
     };
-  }, [userId, fallbackEmail]);
+  }, [userId, fallbackEmail, reloadTick]);
 
   async function handleSave(request: UserProfileUpdateRequest) {
     if (!profile) {
       return;
     }
+    if (Object.keys(request).length === 0) {
+      setEditing(false);
+      setSaveError('');
+      setNotice({ title: 'No changes made', message: 'Your profile is already up to date.' });
+      return;
+    }
+
     setSaving(true);
     setSaveError('');
     setNotice(null);
@@ -250,13 +264,14 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
       setEditing(false);
       setNotice({ title: 'Profile saved', message: 'Your changes were stored successfully.' });
     } catch (error) {
-      const message = error instanceof ApiClientError || error instanceof Error
-        ? error.message
-        : 'Unable to save profile.';
-      setSaveError(message);
+      setSaveError(formatProfileError(error, 'Unable to save profile.'));
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleRetry() {
+    setReloadTick((tick) => tick + 1);
   }
 
   if (!userId || userId.trim().length === 0) {
@@ -277,19 +292,31 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
 
   if (loadState === 'error') {
     return (
-      <StatusNotice title="Profile unavailable" message={loadError} tone="danger" />
+      <div>
+        <PageHeader title="My Profile" subtitle="Manage your CircleUp member profile." />
+        <StatusNotice title="Profile unavailable" message={loadError} tone="danger" />
+        <div style={{ marginTop: '0.75rem' }}>
+          <button type="button" className="cu-btn" onClick={handleRetry}>
+            Try again
+          </button>
+        </div>
+      </div>
     );
   }
 
-  if (!profile || profile.userId !== userId) {
+  if (!profile || !sameUserId(profile.userId, userId)) {
     return (
-      <StatusNotice title="Profile unavailable" message="No matching profile data is available." tone="warning" />
+      <StatusNotice
+        title="Profile unavailable"
+        message="No matching profile data is available."
+        tone="warning"
+      />
     );
   }
 
   return (
     <div>
-      <h1>My Profile</h1>
+      <PageHeader title="My Profile" subtitle="Manage your CircleUp member profile." />
 
       {notice ? (
         <StatusNotice title={notice.title} message={notice.message} />
@@ -304,10 +331,20 @@ export function ProfilePage({ userId, fallbackEmail }: ProfilePageProps) {
           profile={profile}
           saving={saving}
           onSave={handleSave}
-          onCancel={() => setEditing(false)}
+          onCancel={() => {
+            setSaveError('');
+            setEditing(false);
+          }}
         />
       ) : (
-        <ProfileView profile={profile} onEdit={() => { setNotice(null); setEditing(true); }} />
+        <ProfileView
+          profile={profile}
+          onEdit={() => {
+            setNotice(null);
+            setSaveError('');
+            setEditing(true);
+          }}
+        />
       )}
     </div>
   );

@@ -1,23 +1,29 @@
 package com.circleup.user_service.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.sql.SQLException;
 import java.util.Optional;
+import java.util.UUID;
 
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import com.circleup.user_service.dto.UserCreateRequestDTO;
 import com.circleup.user_service.dto.UserResponseDTO;
 import com.circleup.user_service.dto.UserUpdateRequestDTO;
 import com.circleup.user_service.entity.User;
 import com.circleup.user_service.exception.EmailAlreadyInUseException;
+import com.circleup.user_service.exception.UserAlreadyExistsException;
 import com.circleup.user_service.exception.UserNotFoundException;
 import com.circleup.user_service.repository.UserRepository;
 
@@ -68,47 +74,86 @@ class UserServiceTest {
     }
 
     @Test
-    void createUserGeneratesIdAndPersistsFields() {
+    void createUserUsesAuthenticatedUserIdAndIgnoresClientUserId() {
+        String authSub = UUID.randomUUID().toString();
+        String clientSuppliedId = UUID.randomUUID().toString();
+        when(userRepository.existsById(authSub)).thenReturn(false);
         when(userRepository.findByEmail("new@example.com")).thenReturn(Optional.empty());
-        when(userRepository.save(any(User.class)))
+        when(userRepository.saveAndFlush(any(User.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        UserResponseDTO response = userService.createUser(new UserCreateRequestDTO(
-                "Bob", "new@example.com", "hello", "img.png"));
+        UserResponseDTO response = userService.createUser(authSub, new UserCreateRequestDTO(
+                clientSuppliedId, "Bob", "new@example.com", "hello", "img.png"));
 
-        assertNotNull(response.userId(), "A new identifier must be generated");
+        assertEquals(authSub, response.userId(), "Profile userId must match authenticated JWT sub");
         assertEquals("Bob", response.fullName());
         assertEquals("new@example.com", response.email());
-        verify(userRepository).save(any(User.class));
+        verify(userRepository).saveAndFlush(any(User.class));
+        verify(userRepository, never()).save(any(User.class));
     }
 
     @Test
-    void createUserUsesExplicitAuthUserIdAndIsIdempotent() {
-        User existing = storedUser("auth-uuid-1", "Alice", "alice@example.com");
-        when(userRepository.findById("auth-uuid-1"))
-                .thenReturn(Optional.empty())
-                .thenReturn(Optional.of(existing));
-        when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.empty());
-        when(userRepository.save(any(User.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
+    void createUserRejectsDuplicateProfileId() {
+        String authSub = UUID.randomUUID().toString();
+        when(userRepository.existsById(authSub)).thenReturn(true);
 
-        UserResponseDTO first = userService.createUser(new UserCreateRequestDTO(
-                "auth-uuid-1", "Alice", "alice@example.com", null, null));
-        UserResponseDTO second = userService.createUser(new UserCreateRequestDTO(
-                "auth-uuid-1", "Alice", "alice@example.com", null, null));
+        assertThrows(UserAlreadyExistsException.class, () -> userService.createUser(authSub,
+                new UserCreateRequestDTO("Bob", "bob@example.com", null, null)));
 
-        assertEquals("auth-uuid-1", first.userId());
-        assertEquals("auth-uuid-1", second.userId());
-        verify(userRepository).save(any(User.class));
+        verify(userRepository, never()).saveAndFlush(any(User.class));
+        verify(userRepository, never()).save(any(User.class));
     }
 
     @Test
     void createUserRejectsEmailAlreadyStored() {
+        String authSub = UUID.randomUUID().toString();
+        when(userRepository.existsById(authSub)).thenReturn(false);
         when(userRepository.findByEmail("dup@example.com"))
                 .thenReturn(Optional.of(storedUser("u9", "Dup", "dup@example.com")));
 
-        assertThrows(EmailAlreadyInUseException.class, () -> userService.createUser(
+        assertThrows(EmailAlreadyInUseException.class, () -> userService.createUser(authSub,
                 new UserCreateRequestDTO("Bob", "dup@example.com", null, null)));
+
+        verify(userRepository, never()).saveAndFlush(any(User.class));
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void createUserTranslatesPrimaryKeyCollisionToUserAlreadyExists() {
+        String authSub = UUID.randomUUID().toString();
+        when(userRepository.existsById(authSub)).thenReturn(false);
+        when(userRepository.findByEmail("race@example.com")).thenReturn(Optional.empty());
+
+        SQLException sqlException = new SQLException("duplicate key value violates unique constraint \"pk_users\"", "23505");
+        ConstraintViolationException cve = new ConstraintViolationException(
+                "could not execute statement", sqlException, "pk_users");
+        DataIntegrityViolationException dive = new DataIntegrityViolationException("duplicate pk", cve);
+        when(userRepository.saveAndFlush(any(User.class))).thenThrow(dive);
+
+        assertThrows(UserAlreadyExistsException.class, () -> userService.createUser(authSub,
+                new UserCreateRequestDTO("Alice", "race@example.com", null, null)));
+
+        verify(userRepository).saveAndFlush(any(User.class));
+    }
+
+    @Test
+    void createUserRethrowsUnrelatedDataIntegrityViolation() {
+        String authSub = UUID.randomUUID().toString();
+        when(userRepository.existsById(authSub)).thenReturn(false);
+        when(userRepository.findByEmail("other@example.com")).thenReturn(Optional.empty());
+
+        SQLException sqlException = new SQLException("other constraint failure", "23502");
+        ConstraintViolationException cve = new ConstraintViolationException(
+                "could not execute statement", sqlException, "some_other_constraint");
+        DataIntegrityViolationException dive = new DataIntegrityViolationException("unrelated failure", cve);
+        when(userRepository.saveAndFlush(any(User.class))).thenThrow(dive);
+
+        DataIntegrityViolationException thrown = assertThrows(DataIntegrityViolationException.class,
+                () -> userService.createUser(authSub,
+                        new UserCreateRequestDTO("Alice", "other@example.com", null, null)));
+
+        assertSame(dive, thrown, "Unrelated database integrity errors must be rethrown as-is");
+        verify(userRepository).saveAndFlush(any(User.class));
     }
 
     @Test

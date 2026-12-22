@@ -20,11 +20,11 @@ const mockedPut = vi.mocked(httpClient.put);
 
 function sampleProfile(overrides: Partial<UserProfile> = {}): UserProfile {
   return {
-    userId: 'user-1',
+    userId: '11111111-1111-1111-1111-111111111111',
     fullName: 'Alice Example',
     email: 'alice@example.com',
     bio: 'Hello from the profile feature.',
-    profileImage: 'alice.png',
+    profileImage: 'https://example.com/alice.png',
     ...overrides,
   };
 }
@@ -40,37 +40,102 @@ describe('ProfilePage', () => {
     mockedPut.mockReset();
   });
 
-  it('loads and displays the profile after the GET resolves', async () => {
+  it('loads and displays the authenticated profile via GET /users/me', async () => {
     mockedGet.mockResolvedValueOnce(resolvedWith(sampleProfile()));
 
-    render(<ProfilePage userId="user-1" />);
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
 
     expect(mockedGet).toHaveBeenCalledWith(
-      '/users/user-1',
+      '/users/me',
       expect.objectContaining({ timeout: 10_000 }),
     );
 
-    expect(await screen.findByText('Alice Example')).toBeInTheDocument();
-    expect(screen.getByText('alice@example.com')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Alice Example' })).toBeInTheDocument();
     expect(screen.getByText('Hello from the profile feature.')).toBeInTheDocument();
+    expect(screen.getByAltText("Alice Example's profile")).toHaveAttribute(
+      'src',
+      'https://example.com/alice.png',
+    );
   });
 
-  it('shows a danger notice when loading fails', async () => {
-    mockedGet.mockRejectedValueOnce(new Error('Unable to reach the server.'));
+  it('does not render an img element for unsafe profileImage URLs', async () => {
+    mockedGet.mockResolvedValueOnce(
+      resolvedWith(sampleProfile({ profileImage: 'javascript:alert(1)' })),
+    );
 
-    render(<ProfilePage userId="user-1" />);
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
+
+    await screen.findByRole('heading', { name: 'Alice Example' });
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  });
+
+  it('matches UUIDs case-insensitively between Auth userId and backend profile', async () => {
+    mockedGet.mockResolvedValueOnce(
+      resolvedWith(sampleProfile({ userId: '11111111-aaaa-bbbb-cccc-222222222222' })),
+    );
+
+    render(<ProfilePage userId="11111111-AAAA-BBBB-CCCC-222222222222" />);
+
+    expect(await screen.findByRole('heading', { name: 'Alice Example' })).toBeInTheDocument();
+  });
+
+  it('shows a danger notice with retry button when loading fails', async () => {
+    mockedGet
+      .mockRejectedValueOnce(new Error('Unable to reach the server.'))
+      .mockResolvedValueOnce(resolvedWith(sampleProfile()));
+
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('Profile unavailable');
     });
     expect(screen.getByText('Unable to reach the server.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'Alice Example' })).toBeInTheDocument();
+  });
+
+  it('shows a session-expired message on HTTP 401', async () => {
+    mockedGet.mockRejectedValueOnce(
+      new ApiClientError({
+        status: 401,
+        code: 'TOKEN_REVOKED',
+        message: 'Token has been revoked.',
+        details: [],
+      }),
+    );
+
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Profile unavailable');
+    });
+    expect(screen.getByText(/session has expired or is invalid/i)).toBeInTheDocument();
+  });
+
+  it('shows a temporary unavailability message on HTTP 503', async () => {
+    mockedGet.mockRejectedValueOnce(
+      new ApiClientError({
+        status: 503,
+        code: 'AUTH_REVOCATION_UNAVAILABLE',
+        message: 'Unavailable',
+        details: [],
+      }),
+    );
+
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Profile unavailable');
+    });
+    expect(screen.getByText(/temporarily unavailable/i)).toBeInTheDocument();
   });
 
   it('saves changes through the update API and shows the refreshed profile', async () => {
     mockedGet.mockResolvedValueOnce(resolvedWith(sampleProfile()));
     mockedPut.mockResolvedValueOnce(resolvedWith(sampleProfile({ fullName: 'Alice Updated' })));
 
-    render(<ProfilePage userId="user-1" />);
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
 
@@ -80,53 +145,94 @@ describe('ProfilePage', () => {
 
     await waitFor(() => {
       expect(mockedPut).toHaveBeenCalledWith(
-        '/users/user-1',
-        expect.objectContaining({ fullName: 'Alice Updated' }),
+        '/users/11111111-1111-1111-1111-111111111111',
+        { fullName: 'Alice Updated' },
         { timeout: 10_000 },
       );
     });
 
-    expect(await screen.findByText('Alice Updated')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Alice Updated' })).toBeInTheDocument();
     expect(screen.getByText('Profile saved')).toBeInTheDocument();
   });
 
-  it('blocks submit with an inline message when validation fails', async () => {
+  it('skips PUT and notifies user when submitting with no changes', async () => {
     mockedGet.mockResolvedValueOnce(resolvedWith(sampleProfile()));
 
-    render(<ProfilePage userId="user-1" />);
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(mockedPut).not.toHaveBeenCalled();
+    expect(await screen.findByText('No changes made')).toBeInTheDocument();
+  });
+
+  it('shows a forbidden message when saving returns HTTP 403', async () => {
+    mockedGet.mockResolvedValueOnce(resolvedWith(sampleProfile()));
+    mockedPut.mockRejectedValueOnce(
+      new ApiClientError({
+        status: 403,
+        code: 'FORBIDDEN',
+        message: 'Forbidden',
+        details: [],
+      }),
+    );
+
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'New Name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText(/do not have permission/i)).toBeInTheDocument();
+  });
+
+  it('blocks submit with inline alerts for blank or overlong fields', async () => {
+    mockedGet.mockResolvedValueOnce(resolvedWith(sampleProfile()));
+
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
 
-    const nameInput = screen.getByLabelText('Full name');
-    fireEvent.change(nameInput, { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('Bio'), { target: { value: 'b'.repeat(256) } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(
-      await screen.findByRole('alert'),
-    ).toHaveTextContent('fullName must not be blank');
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts[0]).toHaveTextContent('fullName must not be blank');
+    expect(alerts[1]).toHaveTextContent('bio must be at most 255 characters');
     expect(mockedPut).not.toHaveBeenCalled();
   });
 
-  it('initializes a missing profile when GET returns 404 and fallbackEmail is provided', async () => {
+  it('initializes a missing profile via POST /users without sending client userId', async () => {
     mockedGet.mockRejectedValueOnce(
       new ApiClientError({
         status: 404,
         code: 'USER_NOT_FOUND',
-        message: 'User not found: user-1',
+        message: 'User not found',
         details: [],
       }),
     );
     mockedPost.mockResolvedValueOnce(
-      resolvedWith(sampleProfile({ fullName: 'alice example', email: 'alice.example@circleup.test' })),
+      resolvedWith(
+        sampleProfile({
+          fullName: 'alice example',
+          email: 'alice.example@circleup.test',
+        }),
+      ),
     );
 
-    render(<ProfilePage userId="user-1" fallbackEmail="alice.example@circleup.test" />);
+    render(
+      <ProfilePage
+        userId="11111111-1111-1111-1111-111111111111"
+        fallbackEmail="alice.example@circleup.test"
+      />,
+    );
 
     await waitFor(() => {
       expect(mockedPost).toHaveBeenCalledWith(
         '/users',
         {
-          userId: 'user-1',
           fullName: 'alice example',
           email: 'alice.example@circleup.test',
         },
@@ -134,16 +240,16 @@ describe('ProfilePage', () => {
       );
     });
 
-    expect(await screen.findByText('alice example')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'alice example' })).toBeInTheDocument();
     expect(screen.getByText('Profile created')).toBeInTheDocument();
   });
 
-  it('shows an error instead of infinite loading when POST returns a mismatched userId', async () => {
+  it('shows an error when POST returns a mismatched userId', async () => {
     mockedGet.mockRejectedValueOnce(
       new ApiClientError({
         status: 404,
         code: 'USER_NOT_FOUND',
-        message: 'User not found: user-1',
+        message: 'User not found',
         details: [],
       }),
     );
@@ -151,7 +257,12 @@ describe('ProfilePage', () => {
       resolvedWith(sampleProfile({ userId: 'different-random-uuid' })),
     );
 
-    render(<ProfilePage userId="user-1" fallbackEmail="alice@circleup.test" />);
+    render(
+      <ProfilePage
+        userId="11111111-1111-1111-1111-111111111111"
+        fallbackEmail="alice@circleup.test"
+      />,
+    );
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('Profile unavailable');
@@ -161,13 +272,13 @@ describe('ProfilePage', () => {
     ).toBeInTheDocument();
   });
 
-  it('retries GET when POST returns 409 conflict and renders the profile', async () => {
+  it('retries GET /users/me when POST returns 409 conflict and renders the profile', async () => {
     mockedGet
       .mockRejectedValueOnce(
         new ApiClientError({
           status: 404,
           code: 'USER_NOT_FOUND',
-          message: 'User not found: user-1',
+          message: 'User not found',
           details: [],
         }),
       )
@@ -181,9 +292,14 @@ describe('ProfilePage', () => {
       }),
     );
 
-    render(<ProfilePage userId="user-1" fallbackEmail="alice@example.com" />);
+    render(
+      <ProfilePage
+        userId="11111111-1111-1111-1111-111111111111"
+        fallbackEmail="alice@example.com"
+      />,
+    );
 
-    expect(await screen.findByText('Alice Example')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Alice Example' })).toBeInTheDocument();
   });
 
   it('clears loading state and displays an error message on request timeout', async () => {
@@ -196,7 +312,12 @@ describe('ProfilePage', () => {
       }),
     );
 
-    render(<ProfilePage userId="user-1" fallbackEmail="alice@example.com" />);
+    render(
+      <ProfilePage
+        userId="11111111-1111-1111-1111-111111111111"
+        fallbackEmail="alice@example.com"
+      />,
+    );
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('Profile unavailable');
@@ -209,7 +330,12 @@ describe('ProfilePage', () => {
     try {
       mockedGet.mockImplementationOnce(() => new Promise(() => {}));
 
-      render(<ProfilePage userId="user-1" fallbackEmail="alice@example.com" />);
+      render(
+        <ProfilePage
+          userId="11111111-1111-1111-1111-111111111111"
+          fallbackEmail="alice@example.com"
+        />,
+      );
       expect(screen.getByText('Loading profile')).toBeInTheDocument();
 
       await act(async () => {
@@ -225,13 +351,13 @@ describe('ProfilePage', () => {
     }
   });
 
-  it('explains when POST returns 409 and retry GET returns 404 (stale mismatched email row)', async () => {
+  it('explains when POST returns 409 and retry GET returns 404', async () => {
     mockedGet
       .mockRejectedValueOnce(
         new ApiClientError({
           status: 404,
           code: 'USER_NOT_FOUND',
-          message: 'User not found: user-1',
+          message: 'User not found',
           details: [],
         }),
       )
@@ -239,7 +365,7 @@ describe('ProfilePage', () => {
         new ApiClientError({
           status: 404,
           code: 'USER_NOT_FOUND',
-          message: 'User not found: user-1',
+          message: 'User not found',
           details: [],
         }),
       );
@@ -252,14 +378,17 @@ describe('ProfilePage', () => {
       }),
     );
 
-    render(<ProfilePage userId="user-1" fallbackEmail="alice@example.com" />);
+    render(
+      <ProfilePage
+        userId="11111111-1111-1111-1111-111111111111"
+        fallbackEmail="alice@example.com"
+      />,
+    );
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('Profile unavailable');
     });
-    expect(
-      screen.getByText(/different user ID/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/different user ID/i)).toBeInTheDocument();
   });
 
   it('asks user to sign in again when profile is 404 and fallbackEmail is missing', async () => {
@@ -267,12 +396,12 @@ describe('ProfilePage', () => {
       new ApiClientError({
         status: 404,
         code: 'USER_NOT_FOUND',
-        message: 'User not found: user-1',
+        message: 'User not found',
         details: [],
       }),
     );
 
-    render(<ProfilePage userId="user-1" />);
+    render(<ProfilePage userId="11111111-1111-1111-1111-111111111111" />);
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('Profile unavailable');
@@ -280,14 +409,14 @@ describe('ProfilePage', () => {
     expect(screen.getByText(/sign out and sign in again/i)).toBeInTheDocument();
   });
 
-  it('handles React StrictMode double-mount during 404 initialization without getting stuck', async () => {
+  it('handles React StrictMode double-mount during 404 initialization', async () => {
     const { StrictMode } = await import('react');
     mockedGet
       .mockRejectedValueOnce(
         new ApiClientError({
           status: 404,
           code: 'USER_NOT_FOUND',
-          message: 'User not found: user-1',
+          message: 'User not found',
           details: [],
         }),
       )
@@ -295,7 +424,7 @@ describe('ProfilePage', () => {
         new ApiClientError({
           status: 404,
           code: 'USER_NOT_FOUND',
-          message: 'User not found: user-1',
+          message: 'User not found',
           details: [],
         }),
       );
@@ -303,10 +432,13 @@ describe('ProfilePage', () => {
 
     render(
       <StrictMode>
-        <ProfilePage userId="user-1" fallbackEmail="alice@example.com" />
+        <ProfilePage
+          userId="11111111-1111-1111-1111-111111111111"
+          fallbackEmail="alice@example.com"
+        />
       </StrictMode>,
     );
 
-    expect(await screen.findByText('Alice Example')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Alice Example' })).toBeInTheDocument();
   });
 });
