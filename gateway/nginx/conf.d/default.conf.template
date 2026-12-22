@@ -125,6 +125,8 @@ server {
 
     # Group Service routes (Agent 2 — Groups & Invitations API; container port 8083)
     location ^~ /api/groups {
+        limit_req zone=group_mut_edge burst=30 nodelay;
+
         set $group_upstream "http://${GROUP_UPSTREAM_HOST}:8083";
         proxy_pass $group_upstream;
 
@@ -150,6 +152,8 @@ server {
     }
 
     location ^~ /api/invitations {
+        limit_req zone=group_mut_edge burst=30 nodelay;
+
         set $group_upstream "http://${GROUP_UPSTREAM_HOST}:8083";
         proxy_pass $group_upstream;
 

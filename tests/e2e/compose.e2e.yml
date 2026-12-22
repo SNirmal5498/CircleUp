@@ -1,0 +1,189 @@
+name: circleup-e2e
+
+# Fully isolated, disposable E2E stack for CircleUp Auth + Group + Gateway verification.
+# Does NOT connect to Render PostgreSQL, circleup-redis, circleup-net, or existing containers.
+# Supply ephemeral secrets at runtime via tests/e2e/run-e2e.ps1 (never commit real secrets).
+
+services:
+  e2e-postgres:
+    image: postgres:17.12-alpine3.24
+    container_name: circleup-e2e-postgres
+    environment:
+      POSTGRES_DB: circleup_e2e
+      POSTGRES_USER: e2e_user
+      POSTGRES_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
+    tmpfs:
+      - /var/lib/postgresql/data:rw,size=256m
+    volumes:
+      - ./init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
+    networks:
+      - circleup-e2e-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U e2e_user -d circleup_e2e"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+
+  e2e-redis:
+    image: redis:7-alpine
+    container_name: circleup-e2e-redis
+    user: "999:999"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    read_only: true
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=32m,uid=999,gid=999
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - circleup-e2e-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      start_period: 3s
+      retries: 10
+
+  e2e-auth:
+    image: circleup-auth-service:1.0
+    container_name: circleup-e2e-auth
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      e2e-postgres:
+        condition: service_healthy
+      e2e-redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      AUTH_DB_URL: jdbc:postgresql://e2e-postgres:5432/circleup_e2e?currentSchema=auth&sslmode=disable
+      DB_HOST: e2e-postgres
+      DB_PORT: 5432
+      DB_NAME: circleup_e2e
+      AUTH_DB_USERNAME: e2e_user
+      AUTH_DB_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
+      REDIS_HOST: e2e-redis
+      REDIS_PORT: 6379
+      REDIS_USERNAME: ""
+      REDIS_PASSWORD: ""
+      REDIS_SSL_ENABLED: "false"
+      CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
+      JWT_ISSUER: circleup-auth-service
+      JWT_ACCESS_TOKEN_EXPIRATION: 15m
+      AUTH_EMAIL_OUTBOX_ENCRYPTION_KEY: ${E2E_OUTBOX_KEY:?E2E_OUTBOX_KEY required}
+      AUTH_RATE_LIMIT_TRUST_FORWARDED_HEADERS: "true"
+      AUTH_REFRESH_TOKEN_ENABLED: "true"
+      AUTH_REFRESH_COOKIE_NAME: circleup_refresh_token
+      AUTH_REFRESH_COOKIE_PATH: /api/auth
+      AUTH_REFRESH_COOKIE_SAMESITE: Lax
+      AUTH_REFRESH_COOKIE_SECURE: "false"
+      AUTH_REQUIRE_ORIGIN_HEADER: "true"
+      AUTH_REFRESH_TOKEN_EXPIRATION: 7d
+      AUTH_ALLOWED_ORIGINS: http://localhost:18085
+      AUTH_PROD_ALLOW_LOCALHOST_ORIGINS: "true"
+      AUTH_EMAIL_VERIFICATION_ENABLED: "false"
+      AUTH_EMAIL_VERIFICATION_BASE_URL: http://localhost:18085/verify-email
+      AUTH_PASSWORD_RESET_ENABLED: "false"
+      AUTH_PASSWORD_RESET_BASE_URL: http://localhost:18085/reset-password
+      AUTH_EMAIL_OUTBOX_WORKER_ENABLED: "false"
+      AUTH_EMAIL_OUTBOX_RETENTION_ENABLED: "false"
+      AUTH_MAIL_ENABLED: "false"
+      AUTH_BOOTSTRAP_ADMIN_ENABLED: "false"
+    networks:
+      - circleup-e2e-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      start_period: 25s
+      retries: 15
+
+  e2e-group:
+    image: circleup-group-service:1.0
+    container_name: circleup-e2e-group
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      e2e-postgres:
+        condition: service_healthy
+      e2e-redis:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://e2e-postgres:5432/circleup_e2e?currentSchema=group_service&sslmode=disable
+      DB_HOST: e2e-postgres
+      DB_PORT: 5432
+      DB_NAME: circleup_e2e
+      GROUP_DB_USERNAME: e2e_user
+      GROUP_DB_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
+      USER_DB_USERNAME: e2e_user
+      USER_DB_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
+      GROUP_FLYWAY_CREATE_SCHEMAS: "false"
+      SPRING_FLYWAY_ENABLED: "true"
+      GROUP_INVITATION_EXPIRATION: 7d
+      GROUP_VERIFY_INVITEE_EXISTS: "false"
+      USER_SERVICE_URL: http://e2e-user:8081
+      CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
+      JWT_ISSUER: circleup-auth-service
+      AUTH_TOKEN_VERSION_KEY_PREFIX: circleup:auth
+      REDIS_HOST: e2e-redis
+      REDIS_PORT: 6379
+      REDIS_USERNAME: ""
+      REDIS_PASSWORD: ""
+      REDIS_SSL_ENABLED: "false"
+    networks:
+      - circleup-e2e-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      start_period: 25s
+      retries: 15
+
+  e2e-gateway:
+    image: circleup-gateway:1.0
+    container_name: circleup-e2e-gateway
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:18085:8080"
+    depends_on:
+      e2e-auth:
+        condition: service_healthy
+      e2e-group:
+        condition: service_healthy
+    environment:
+      AUTH_UPSTREAM_HOST: e2e-auth
+      GROUP_UPSTREAM_HOST: e2e-group
+      USER_UPSTREAM_HOST: e2e-user
+      MEDIA_UPSTREAM_HOST: e2e-media
+      EXPENSE_UPSTREAM_HOST: e2e-expense
+    networks:
+      - circleup-e2e-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+
+networks:
+  circleup-e2e-net:
+    name: circleup-e2e-net
+    driver: bridge

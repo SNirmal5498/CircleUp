@@ -64,12 +64,19 @@ class AlbumControllerTest {
 	@MockitoBean
 	private GroupMembershipClient groupMembershipClient;
 
+	@MockitoBean
+	private com.circleup.media.security.AccessTokenVersionStore tokenVersionStore;
+
 	private MockMvc mockMvc;
 	private UUID groupId;
 	private UUID userId;
 
 	@BeforeEach
 	void setUp() {
+		org.mockito.Mockito.when(tokenVersionStore.validateTokenVersion(
+				org.mockito.ArgumentMatchers.any(UUID.class),
+				org.mockito.ArgumentMatchers.anyLong()))
+				.thenReturn(com.circleup.media.security.AccessTokenVersionStore.ValidationStatus.VALID);
 		mockMvc = MockMvcBuilders.webAppContextSetup(context)
 				.apply(springSecurity())
 				.build();
@@ -927,6 +934,7 @@ class AlbumControllerTest {
 				.subject(subject.toString())
 				.claim("tokenType", "ACCESS")
 				.claim("roles", roles)
+				.claim("ver", 1L)
 				.issuedAt(Date.from(now))
 				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))
 				.signWith(key, Jwts.SIG.HS256)

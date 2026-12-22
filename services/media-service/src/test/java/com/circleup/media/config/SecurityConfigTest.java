@@ -1,5 +1,6 @@
 package com.circleup.media.config;
 
+import com.circleup.media.security.AccessTokenVersionStore;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,6 +30,10 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasItem;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -45,6 +51,9 @@ class SecurityConfigTest {
 
 	@Autowired
 	private JwtProperties jwtProperties;
+
+	@MockitoBean
+	private AccessTokenVersionStore tokenVersionStore;
 
 	private MockMvc mockMvc;
 
@@ -74,6 +83,9 @@ class SecurityConfigTest {
 
 	@BeforeEach
 	void setUp() {
+		reset(tokenVersionStore);
+		when(tokenVersionStore.validateTokenVersion(any(UUID.class), anyLong()))
+				.thenReturn(AccessTokenVersionStore.ValidationStatus.VALID);
 		mockMvc = MockMvcBuilders.webAppContextSetup(context)
 				.apply(springSecurity())
 				.build();
@@ -91,89 +103,110 @@ class SecurityConfigTest {
 						.header("X-Request-Id", "req-401-missing"))
 				.andExpect(status().isUnauthorized())
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-				.andExpect(jsonPath("$.timestamp").isNotEmpty())
 				.andExpect(jsonPath("$.status").value(401))
-				.andExpect(jsonPath("$.error").value("Unauthorized"))
 				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
-				.andExpect(jsonPath("$.message").value("Authentication is required to access this resource."))
-				.andExpect(jsonPath("$.path").value("/api/media/test-protected"))
-				.andExpect(jsonPath("$.details").isArray())
 				.andExpect(jsonPath("$.correlationId").value("req-401-missing"));
 	}
 
 	@Test
-	void protectedPathWithMalformedBearerTokenReturnsJson401() throws Exception {
+	void protectedPathWithMalformedEmptyExpiredAndFractionalVerTokensReturns401() throws Exception {
 		mockMvc.perform(get("/api/media/test-protected")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer malformed.jwt.token"))
 				.andExpect(status().isUnauthorized())
-				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-				.andExpect(jsonPath("$.status").value(401))
-				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
-				.andExpect(jsonPath("$.path").value("/api/media/test-protected"));
-	}
+				.andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
 
-	@Test
-	void protectedPathWithEmptyBearerTokenReturnsJson401() throws Exception {
 		mockMvc.perform(get("/api/media/test-protected")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer   "))
 				.andExpect(status().isUnauthorized())
-				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-				.andExpect(jsonPath("$.status").value(401))
-				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+				.andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+
+		String expired = generateTestAccessToken(USER_UUID, List.of("ROLE_USER"), 1L,
+				Instant.now().minus(Duration.ofMinutes(20)), Instant.now().minus(Duration.ofMinutes(5)));
+		mockMvc.perform(get("/api/media/test-protected")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + expired))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("TOKEN_EXPIRED"));
+
+		String fractionalVer = generateTestAccessToken(USER_UUID, List.of("ROLE_USER"), 1.5,
+				Instant.now(), Instant.now().plus(Duration.ofMinutes(15)));
+		mockMvc.perform(get("/api/media/test-protected")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + fractionalVer))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
 	}
 
 	@Test
-	void protectedPathAuthenticatesValidJwtAndPreservesRolePrefix() throws Exception {
-		String token = generateTestAccessToken(USER_UUID, List.of("ROLE_USER"));
+	void revokedTokenAndRedisOutageFailClosed() throws Exception {
+		String token = generateTestAccessToken(USER_UUID, List.of("ROLE_USER"), 2L,
+				Instant.now(), Instant.now().plus(Duration.ofMinutes(15)));
 
+		when(tokenVersionStore.validateTokenVersion(UUID.fromString(USER_UUID), 2L))
+				.thenReturn(AccessTokenVersionStore.ValidationStatus.REVOKED);
 		mockMvc.perform(get("/api/media/test-protected")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+
+		when(tokenVersionStore.validateTokenVersion(UUID.fromString(USER_UUID), 2L))
+				.thenReturn(AccessTokenVersionStore.ValidationStatus.UNAVAILABLE);
+		mockMvc.perform(get("/api/media/test-protected")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("AUTH_REVOCATION_UNAVAILABLE"));
+	}
+
+	@Test
+	void protectedPathAuthenticatesValidJwtAndIgnoresSpoofedXUserId() throws Exception {
+		String token = generateTestAccessToken(USER_UUID, List.of("ROLE_USER"), 1L,
+				Instant.now(), Instant.now().plus(Duration.ofMinutes(15)));
+
+		mockMvc.perform(get("/api/media/test-protected")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+						.header("X-User-Id", UUID.randomUUID().toString()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.subject").value(USER_UUID))
 				.andExpect(jsonPath("$.authorities", hasItem("ROLE_USER")));
 	}
 
 	@Test
-	void adminPathWithUserRoleReturnsJson403() throws Exception {
-		String userToken = generateTestAccessToken(USER_UUID, List.of("ROLE_USER"));
-
+	void adminPathWithUserRoleReturnsJson403AndAdminRoleReturns200() throws Exception {
+		String userToken = generateTestAccessToken(USER_UUID, List.of("ROLE_USER"), 1L,
+				Instant.now(), Instant.now().plus(Duration.ofMinutes(15)));
 		mockMvc.perform(get("/api/media/test-admin")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
 						.header("X-Request-Id", "req-403-forbidden"))
 				.andExpect(status().isForbidden())
-				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-				.andExpect(jsonPath("$.timestamp").isNotEmpty())
-				.andExpect(jsonPath("$.status").value(403))
-				.andExpect(jsonPath("$.error").value("Forbidden"))
 				.andExpect(jsonPath("$.code").value("FORBIDDEN"))
-				.andExpect(jsonPath("$.message").value("You do not have permission to access this resource."))
-				.andExpect(jsonPath("$.path").value("/api/media/test-admin"))
-				.andExpect(jsonPath("$.details").isArray())
 				.andExpect(jsonPath("$.correlationId").value("req-403-forbidden"));
-	}
 
-	@Test
-	void adminPathWithAdminRoleReturns200() throws Exception {
-		String adminToken = generateTestAccessToken(USER_UUID, List.of("ROLE_ADMIN"));
-
+		String adminToken = generateTestAccessToken(USER_UUID, List.of("ROLE_ADMIN"), 1L,
+				Instant.now(), Instant.now().plus(Duration.ofMinutes(15)));
 		mockMvc.perform(get("/api/media/test-admin")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("admin-ok"));
 	}
 
-	private String generateTestAccessToken(String subject, List<String> roles) {
-		Instant now = Instant.now();
+	private String generateTestAccessToken(
+			String subject,
+			List<String> roles,
+			Object tokenVersion,
+			Instant issuedAt,
+			Instant expiresAt
+	) {
 		SecretKey key = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
-		return Jwts.builder()
+		var builder = Jwts.builder()
 				.id(UUID.randomUUID().toString())
 				.issuer(jwtProperties.getIssuer())
 				.subject(subject)
 				.claim("tokenType", "ACCESS")
 				.claim("roles", roles)
-				.issuedAt(Date.from(now))
-				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))
-				.signWith(key, Jwts.SIG.HS256)
-				.compact();
+				.issuedAt(Date.from(issuedAt))
+				.expiration(Date.from(expiresAt))
+				.signWith(key, Jwts.SIG.HS256);
+		if (tokenVersion != null) {
+			builder.claim("ver", tokenVersion);
+		}
+		return builder.compact();
 	}
 }

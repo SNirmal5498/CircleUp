@@ -20,6 +20,7 @@ import com.circleup.group_service.exception.InvalidMemberRoleException;
 import com.circleup.group_service.exception.InvitationNotFoundException;
 import com.circleup.group_service.exception.LastOwnerException;
 import com.circleup.group_service.exception.MemberNotFoundException;
+import com.circleup.group_service.exception.UserServiceUnavailableException;
 import com.circleup.group_service.security.CorrelationIdFilter;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -104,6 +105,13 @@ public class GlobalExceptionHandler {
             HttpServletRequest request) {
         return build(HttpStatus.BAD_REQUEST, "INVALID_REQUEST_BODY",
                 "Request body is missing or not valid JSON.", request, List.of());
+    }
+
+    @ExceptionHandler(UserServiceUnavailableException.class)
+    public ResponseEntity<ErrorResponse> handleUserServiceUnavailable(UserServiceUnavailableException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "USER_SERVICE_UNAVAILABLE", ex.getMessage(),
+                request, List.of());
     }
 
     @ExceptionHandler(Exception.class)

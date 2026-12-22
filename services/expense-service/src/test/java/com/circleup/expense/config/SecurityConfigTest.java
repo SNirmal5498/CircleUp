@@ -171,7 +171,8 @@ class SecurityConfigTest {
 				List.of("ROLE_USER"), 2L, Instant.now(), Instant.now().plus(Duration.ofMinutes(15))
 		);
 		mockMvc.perform(get("/api/expenses/test-protected")
-						.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+						.header("X-User-Id", UUID.randomUUID().toString()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.subject").value(USER_UUID))
 				.andExpect(jsonPath("$.authorities", hasItem("ROLE_USER")));

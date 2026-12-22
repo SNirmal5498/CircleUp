@@ -43,15 +43,27 @@ public class SecurityConfig {
 				.formLogin(AbstractHttpConfigurer::disable)
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.exceptionHandling(ex -> ex
-						.authenticationEntryPoint((request, response, authException) ->
-								errorResponseWriter.writeError(
-										request,
-										response,
-										HttpStatus.UNAUTHORIZED,
-										"UNAUTHORIZED",
-										"Authentication is required to access this resource."
-								)
-						)
+						.authenticationEntryPoint((request, response, authException) -> {
+							Object errorAttr = request.getAttribute(JwtAuthenticationFilter.AUTH_ERROR_CODE_ATTRIBUTE);
+							HttpStatus status = HttpStatus.UNAUTHORIZED;
+							String code = JwtAuthenticationFilter.ERROR_CODE_UNAUTHORIZED;
+							String message = "Authentication is required to access this resource.";
+							if (JwtAuthenticationFilter.ERROR_CODE_TOKEN_EXPIRED.equals(errorAttr)) {
+								code = JwtAuthenticationFilter.ERROR_CODE_TOKEN_EXPIRED;
+								message = "Access token has expired.";
+							} else if (JwtAuthenticationFilter.ERROR_CODE_TOKEN_REVOKED.equals(errorAttr)) {
+								code = JwtAuthenticationFilter.ERROR_CODE_TOKEN_REVOKED;
+								message = "Access token has been revoked.";
+							} else if (JwtAuthenticationFilter.ERROR_CODE_INVALID_TOKEN.equals(errorAttr)) {
+								code = JwtAuthenticationFilter.ERROR_CODE_INVALID_TOKEN;
+								message = "Invalid authentication token.";
+							} else if (JwtAuthenticationFilter.ERROR_CODE_REVOCATION_UNAVAILABLE.equals(errorAttr)) {
+								status = HttpStatus.SERVICE_UNAVAILABLE;
+								code = JwtAuthenticationFilter.ERROR_CODE_REVOCATION_UNAVAILABLE;
+								message = "Authentication verification is temporarily unavailable. Please try again shortly.";
+							}
+							errorResponseWriter.writeError(request, response, status, code, message);
+						})
 						.accessDeniedHandler((request, response, accessDeniedException) ->
 								errorResponseWriter.writeError(
 										request,

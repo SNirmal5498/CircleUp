@@ -1,11 +1,14 @@
 package com.circleup.media.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -17,19 +20,38 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
 /**
- * Extracts and validates Bearer JWT access tokens on incoming requests without logging token material.
+ * Extracts and validates Bearer JWT access tokens and enforces fail-closed Redis token-version checks.
  */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+	public static final String AUTH_ERROR_CODE_ATTRIBUTE = "circleup.auth.error_code";
+	public static final String ERROR_CODE_UNAUTHORIZED = "UNAUTHORIZED";
+	public static final String ERROR_CODE_TOKEN_EXPIRED = "TOKEN_EXPIRED";
+	public static final String ERROR_CODE_INVALID_TOKEN = "INVALID_TOKEN";
+	public static final String ERROR_CODE_TOKEN_REVOKED = "TOKEN_REVOKED";
+	public static final String ERROR_CODE_REVOCATION_UNAVAILABLE = "AUTH_REVOCATION_UNAVAILABLE";
+
+	private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 	private static final String BEARER_PREFIX = "Bearer ";
 
 	private final JwtValidationService jwtValidationService;
+	private final AccessTokenVersionStore tokenVersionStore;
 
-	public JwtAuthenticationFilter(JwtValidationService jwtValidationService) {
-		this.jwtValidationService = jwtValidationService;
+	public JwtAuthenticationFilter(
+			JwtValidationService jwtValidationService,
+			AccessTokenVersionStore tokenVersionStore
+	) {
+		this.jwtValidationService = Objects.requireNonNull(
+				jwtValidationService, "jwtValidationService must not be null"
+		);
+		this.tokenVersionStore = Objects.requireNonNull(
+				tokenVersionStore, "tokenVersionStore must not be null"
+		);
 	}
 
 	@Override
@@ -47,26 +69,53 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 		String token = authHeader.substring(BEARER_PREFIX.length()).trim();
 		if (token.isEmpty()) {
 			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
 			filterChain.doFilter(request, response);
 			return;
 		}
 
 		try {
 			Claims claims = jwtValidationService.parseAndValidateToken(token);
-			String subject = jwtValidationService.extractSubject(claims);
+			UUID userId = jwtValidationService.extractUserId(claims);
+			Long tokenVersion = JwtValidationService.extractTokenVersion(claims);
+			if (tokenVersion == null) {
+				SecurityContextHolder.clearContext();
+				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
+				filterChain.doFilter(request, response);
+				return;
+			}
+
+			AccessTokenVersionStore.ValidationStatus status =
+					tokenVersionStore.validateTokenVersion(userId, tokenVersion);
+			if (status == AccessTokenVersionStore.ValidationStatus.UNAVAILABLE) {
+				SecurityContextHolder.clearContext();
+				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_REVOCATION_UNAVAILABLE);
+				log.warn("Rejected JWT request because Redis token revocation store is unavailable");
+				filterChain.doFilter(request, response);
+				return;
+			}
+			if (status != AccessTokenVersionStore.ValidationStatus.VALID) {
+				SecurityContextHolder.clearContext();
+				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_REVOKED);
+				filterChain.doFilter(request, response);
+				return;
+			}
 
 			if (SecurityContextHolder.getContext().getAuthentication() == null) {
 				List<SimpleGrantedAuthority> authorities = jwtValidationService.extractRoles(claims).stream()
 						.map(SimpleGrantedAuthority::new)
 						.toList();
 				UsernamePasswordAuthenticationToken authentication =
-						new UsernamePasswordAuthenticationToken(subject, null, authorities);
+						new UsernamePasswordAuthenticationToken(userId.toString(), null, authorities);
 				authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 				SecurityContextHolder.getContext().setAuthentication(authentication);
 			}
-		} catch (JwtException | IllegalArgumentException ex) {
-			// Invalid/expired/malformed tokens leave SecurityContext empty so SecurityFilterChain enforces 401.
+		} catch (ExpiredJwtException ex) {
 			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_EXPIRED);
+		} catch (JwtException | IllegalArgumentException ex) {
+			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
 		}
 
 		filterChain.doFilter(request, response);
