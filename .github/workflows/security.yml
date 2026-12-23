@@ -1,0 +1,115 @@
+
+name: CircleUp Security CI
+
+on:
+  push:
+    branches:
+      - develop
+      - 'devsecops/**'
+
+  pull_request:
+    branches:
+      - develop
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  # 1. Vulnerability and configuration scanning
+  trivy-scan:
+    name: Trivy Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run Trivy
+        run: |
+          docker run --rm \
+            -v "$PWD:/project:ro" \
+            aquasec/trivy:latest \
+            fs \
+            --scanners vuln,misconfig \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
+            /project
+
+  # 2. Secret detection
+  gitleaks-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks
+        run: |
+          docker run --rm \
+            -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:latest \
+            git /repo \
+            --redact \
+            --exit-code 0
+
+  # 3. Static application security testing
+  semgrep-scan:
+    name: Semgrep SAST Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run Semgrep
+        run: |
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            semgrep/semgrep:latest \
+            semgrep scan \
+            --config p/java \
+            --config p/typescript \
+            --config p/owasp-top-ten \
+            /src
+
+  # 4. Frontend dependency scanning
+  npm-audit:
+    name: npm Audit - ${{ matrix.app }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - member-web
+          - admin-portal
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Audit dependencies
+        working-directory: frontend/${{ matrix.app }}
+        run: npm audit --audit-level=high
