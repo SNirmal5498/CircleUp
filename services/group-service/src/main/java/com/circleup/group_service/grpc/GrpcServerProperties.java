@@ -20,7 +20,7 @@ public class GrpcServerProperties {
     private String certChainPath = "";
     private String privateKeyPath = "";
     private String trustCertPath = "";
-    private String allowedClientIdentities = "circleup-expense,circleup-media";
+    private String allowedClientIdentities = "circleup-expense,circleup-media,circleup-call";
 
     public boolean isEnabled() {
         return enabled;

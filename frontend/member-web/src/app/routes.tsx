@@ -9,6 +9,7 @@ import { GroupsPage } from '../features/groups/GroupsPage';
 import { InvitationsPage } from '../features/invitations/InvitationsPage';
 import { AlbumDetailPage } from '../features/media/pages/AlbumDetailPage';
 import { MediaAlbumsPage } from '../features/media/pages/MediaAlbumsPage';
+import { CallsPage } from '../features/calls/pages/CallsPage';
 import { ProfilePage } from '../features/profile/ProfilePage';
 import {
   ADMIN_PORTAL_URL,
@@ -154,6 +155,7 @@ export function AppRoutes() {
           <Route path="/profile" element={<ProfileRoute />} />
           <Route path="/media" element={<MediaAlbumsPage />} />
           <Route path="/media/albums/:albumId" element={<AlbumDetailPage />} />
+          <Route path="/calls" element={<CallsPage />} />
         </Route>
 
         <Route path="*" element={<NotFoundPage />} />

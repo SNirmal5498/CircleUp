@@ -116,6 +116,24 @@ subjectAltName=DNS:circleup-auth
     -out (Join-Path $OutDir "auth-client.crt") -days $Days -sha256 `
     -extfile $authExt
 
+# 7. Call Service client certificate (PKCS#8 key for Netty gRPC mTLS)
+$callExt = Join-Path $OutDir "call-client.ext"
+@"
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+subjectAltName=DNS:circleup-call
+"@ | Set-Content -Path $callExt -Encoding ascii
+
+& $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $OutDir "call-client.key")
+& $openssl req -new -key (Join-Path $OutDir "call-client.key") `
+    -subj "/CN=circleup-call/O=CircleUp" `
+    -out (Join-Path $OutDir "call-client.csr")
+& $openssl x509 -req -in (Join-Path $OutDir "call-client.csr") `
+    -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
+    -out (Join-Path $OutDir "call-client.crt") -days $Days -sha256 `
+    -extfile $callExt
+
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "*.csr"), (Join-Path $OutDir "*.ext"), (Join-Path $OutDir "*.srl")
 
-Write-Host "Done. Generated CA, group-server, user-server, expense-client, media-client, and auth-client certs in $OutDir"
+Write-Host "Done. Generated CA, group-server, user-server, expense-client, media-client, auth-client, and call-client certs in $OutDir"
