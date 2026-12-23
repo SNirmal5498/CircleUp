@@ -122,7 +122,7 @@ class ProductionConfigValidatorTest {
 
 		assertThatThrownBy(missingTls::validate)
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("REDIS_SSL_ENABLED");
+				.hasMessageContaining("VALKEY_SSL_ENABLED");
 	}
 
 	@Test
@@ -194,7 +194,7 @@ class ProductionConfigValidatorTest {
 		);
 		assertThatThrownBy(badTls::validate)
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("REDIS_SSL_ENABLED");
+				.hasMessageContaining("VALKEY_SSL_ENABLED");
 
 		MailProperties badPort = validMailProps();
 		badPort.setPort(70000);
