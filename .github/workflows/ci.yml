@@ -221,6 +221,47 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify authoritative protobuf contract parity
+        run: |
+          GROUP_HASH=$(sha256sum contracts/proto/circleup/group/v1/group_service.proto | awk '{print $1}')
+          for copy in \
+            services/group-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/expense-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/media-service/src/main/proto/circleup/group/v1/group_service.proto; do
+            COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
+            if [ "$GROUP_HASH" != "$COPY_HASH" ]; then
+              echo "ERROR: Protobuf contract drift detected in $copy"
+              exit 1
+            fi
+          done
+          echo "OK: All group_service.proto copies match SHA-256 $GROUP_HASH"
+
+          USER_HASH=$(sha256sum contracts/proto/circleup/user/v1/user_service.proto | awk '{print $1}')
+          for copy in \
+            services/user-service/src/main/proto/circleup/user/v1/user_service.proto \
+            services/group-service/src/main/proto/circleup/user/v1/user_service.proto \
+            services/auth-service/src/main/proto/circleup/user/v1/user_service.proto; do
+            COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
+            if [ "$USER_HASH" != "$COPY_HASH" ]; then
+              echo "ERROR: Protobuf contract drift detected in $copy"
+              exit 1
+            fi
+          done
+          echo "OK: All user_service.proto copies match SHA-256 $USER_HASH"
+
+      - name: Check for insecure TLS patterns in gRPC services
+        run: |
+          if grep -rnE "InsecureTrustManager|NoopHostnameVerifier|TrustAll" \
+            services/auth-service/src/main \
+            services/user-service/src/main \
+            services/group-service/src/main \
+            services/expense-service/src/main \
+            services/media-service/src/main; then
+            echo "ERROR: Insecure TLS configuration detected!"
+            exit 1
+          fi
+          echo "OK: No insecure TLS bypass patterns found."
+
       - name: Validate root docker-compose.yml with .env.example
         env:
           CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret

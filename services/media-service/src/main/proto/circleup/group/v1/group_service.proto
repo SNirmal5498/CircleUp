@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package circleup.group.v1;
+
+option java_multiple_files = true;
+option java_package = "com.circleup.grpc.group.v1";
+option java_outer_classname = "GroupServiceProto";
+
+service GroupService {
+  rpc ValidateMembership(MembershipRequest)
+      returns (MembershipResponse);
+}
+
+message MembershipRequest {
+  string user_id = 1;
+  string group_id = 2;
+}
+
+message MembershipResponse {
+  bool is_member = 1;
+  string message = 2;
+}
