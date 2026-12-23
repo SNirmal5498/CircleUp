@@ -20,10 +20,11 @@ permissions:
 jobs:
 
   # 1. Vulnerability and configuration scanning
+
   trivy-scan:
     name: Trivy Security Scan
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -31,16 +32,35 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Java and Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: 'services/**/pom.xml'
+
+      - name: Resolve Maven dependencies
+        run: |
+          set -e
+          for pom in services/*/pom.xml; do
+            echo "Resolving $pom"
+            mvn -B -f "$pom" dependency:resolve
+          done
+
       - name: Run Trivy
         run: |
           docker run --rm \
             -v "$PWD:/project:ro" \
+            -v "$HOME/.m2:/root/.m2:ro" \
             aquasec/trivy:latest \
             fs \
             --scanners vuln,misconfig \
             --severity HIGH,CRITICAL \
+            --timeout 10m \
             --exit-code 0 \
             /project
+
 
   # 2. Secret detection
   gitleaks-scan:
