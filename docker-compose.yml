@@ -103,10 +103,21 @@ services:
       # Best-effort authenticated User Service profile sync after registration
       # Uses AUTH_USER_SERVICE_URL so host-local USER_SERVICE_URL=http://localhost:8081 in .env never breaks Docker DNS
       AUTH_USER_PROFILE_SYNC_ENABLED: ${AUTH_USER_PROFILE_SYNC_ENABLED:-true}
+      USER_SERVICE_TRANSPORT: ${USER_SERVICE_TRANSPORT:-rest}
       USER_SERVICE_URL: ${AUTH_USER_SERVICE_URL:-http://circleup-user:8081}
       USER_SERVICE_TIMEOUT_MS: ${USER_SERVICE_TIMEOUT_MS:-3000}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/auth-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/auth-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/auth-client.crt:/run/secrets/grpc/auth-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/auth-client.key:/run/secrets/grpc/auth-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
       interval: 30s
@@ -204,8 +215,20 @@ services:
       MEDIA_CLEANUP_BATCH_SIZE: ${MEDIA_CLEANUP_BATCH_SIZE:-50}
       # Group Service membership integration (internal Docker network)
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/media-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/media-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/media-client.crt:/run/secrets/grpc/media-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/media-client.key:/run/secrets/grpc/media-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8087/actuator/health | grep -q UP"]
       interval: 30s
@@ -247,7 +270,10 @@ services:
       # Invitation expiry & invitee check (keep disabled until user-service is deployed in Compose)
       GROUP_INVITATION_EXPIRATION: ${GROUP_INVITATION_EXPIRATION:-7d}
       GROUP_VERIFY_INVITEE_EXISTS: ${GROUP_VERIFY_INVITEE_EXISTS:-false}
+      USER_SERVICE_TRANSPORT: ${USER_SERVICE_TRANSPORT:-rest}
       USER_SERVICE_URL: ${GROUP_USER_SERVICE_URL:-http://circleup-user:8081}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      USER_SERVICE_GRPC_DEADLINE: ${USER_SERVICE_GRPC_DEADLINE:-3s}
       # Validation-only JWT configuration matching Auth Service
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
@@ -258,8 +284,21 @@ services:
       REDIS_USERNAME: ${REDIS_USERNAME:-}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Internal gRPC server with mutual TLS (mTLS) — enable after generating certs
+      GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
+      GRPC_SERVER_PORT: ${GRPC_SERVER_PORT:-9093}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media}
+      GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/group-server.crt}
+      GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/group-server.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/group-server.crt:/run/secrets/grpc/group-server.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/group-server.key:/run/secrets/grpc/group-server.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
       interval: 30s
@@ -308,8 +347,20 @@ services:
       REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
       # Group Service membership integration (internal Docker network)
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/expense-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/expense-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/expense-client.crt:/run/secrets/grpc/expense-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/expense-client.key:/run/secrets/grpc/expense-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
       interval: 30s
@@ -351,8 +402,22 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
       AUTH_REFRESH_TOKEN_KEY_PREFIX: ${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}
+      # Internal gRPC server (TLS 1.2/1.3 + mandatory mTLS)
+      GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
+      GRPC_SERVER_PORT: ${USER_GRPC_SERVER_PORT:-9091}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_ALLOWED_DIRECTORY_CLIENTS: ${GRPC_ALLOWED_DIRECTORY_CLIENTS:-circleup-group}
+      GRPC_ALLOWED_SYNC_CLIENTS: ${GRPC_ALLOWED_SYNC_CLIENTS:-circleup-auth}
+      GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/user-server.crt}
+      GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/user-server.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/user-server.crt:/run/secrets/grpc/user-server.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/user-server.key:/run/secrets/grpc/user-server.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
       interval: 30s
@@ -403,3 +468,6 @@ networks:
   circleup-net:
     name: circleup-net
     external: true
+  circleup-grpc-net:
+    name: circleup-grpc-net
+    internal: true

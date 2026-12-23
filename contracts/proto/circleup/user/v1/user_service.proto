@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package circleup.user.v1;
+
+option java_multiple_files = true;
+option java_package = "com.circleup.grpc.user.v1";
+option java_outer_classname = "UserServiceProto";
+
+service UserService {
+  rpc CheckUserExists(UserExistsRequest) returns (UserExistsResponse);
+  rpc GetUsersByIds(BatchUsersRequest) returns (BatchUsersResponse);
+  rpc SyncUserProfile(SyncUserProfileRequest) returns (SyncUserProfileResponse);
+}
+
+message UserExistsRequest {
+  string user_id = 1;
+}
+
+message UserExistsResponse {
+  bool exists = 1;
+}
+
+message BatchUsersRequest {
+  repeated string user_ids = 1;
+}
+
+message UserSummary {
+  string user_id = 1;
+  string full_name = 2;
+  string profile_image = 3;
+}
+
+message BatchUsersResponse {
+  repeated UserSummary users = 1;
+}
+
+message SyncUserProfileRequest {
+  string user_id = 1;
+  string full_name = 2;
+  string email = 3;
+}
+
+message SyncUserProfileResponse {
+  bool created = 1;
+  string message = 2;
+}

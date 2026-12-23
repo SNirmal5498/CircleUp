@@ -36,3 +36,13 @@ logs/
 
 # Test and coverage
 coverage/
+
+# mTLS certificates and private keys
+infrastructure/certs/generated/
+*.key
+*.pem
+*.crt
+*.csr
+*.srl
+*.p12
+*.jks
