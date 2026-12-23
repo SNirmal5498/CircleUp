@@ -131,6 +131,28 @@ jobs:
         working-directory: services/media-service
         run: mvn -B test
 
+  call-service:
+    name: Call Service - Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: services/call-service/pom.xml
+
+      - name: Verify Maven
+        run: mvn -version
+
+      - name: Run Maven tests
+        working-directory: services/call-service
+        run: mvn -B test
+
   # ==========================================================================
   # Layer 2: Frontend Applications (run after all 5 backend jobs succeed)
   # ==========================================================================
@@ -144,6 +166,7 @@ jobs:
       - group-service
       - expense-service
       - media-service
+      - call-service
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -180,6 +203,7 @@ jobs:
       - group-service
       - expense-service
       - media-service
+      - call-service
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -227,7 +251,8 @@ jobs:
           for copy in \
             services/group-service/src/main/proto/circleup/group/v1/group_service.proto \
             services/expense-service/src/main/proto/circleup/group/v1/group_service.proto \
-            services/media-service/src/main/proto/circleup/group/v1/group_service.proto; do
+            services/media-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/call-service/src/main/proto/circleup/group/v1/group_service.proto; do
             COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
             if [ "$GROUP_HASH" != "$COPY_HASH" ]; then
               echo "ERROR: Protobuf contract drift detected in $copy"
@@ -256,7 +281,8 @@ jobs:
             services/user-service/src/main \
             services/group-service/src/main \
             services/expense-service/src/main \
-            services/media-service/src/main; then
+            services/media-service/src/main \
+            services/call-service/src/main; then
             echo "ERROR: Insecure TLS configuration detected!"
             exit 1
           fi
@@ -292,6 +318,7 @@ jobs:
       - group-service
       - expense-service
       - media-service
+      - call-service
       - member-web
       - admin-portal
       - docker-compose-validate
@@ -304,6 +331,7 @@ jobs:
           echo "Group Service - Build & Test:             ${{ needs.group-service.result }}"
           echo "Expense Service - Build & Test:           ${{ needs.expense-service.result }}"
           echo "Media Service - Build & Test:             ${{ needs.media-service.result }}"
+          echo "Call Service - Build & Test:              ${{ needs.call-service.result }}"
           echo "Member Web - Lint, Test & Build:          ${{ needs.member-web.result }}"
           echo "Admin Portal - Lint, Test & Build:        ${{ needs.admin-portal.result }}"
           echo "Docker Compose - Configuration Validation: ${{ needs.docker-compose-validate.result }}"
@@ -313,6 +341,7 @@ jobs:
              [ "${{ needs.group-service.result }}" != "success" ] || \
              [ "${{ needs.expense-service.result }}" != "success" ] || \
              [ "${{ needs.media-service.result }}" != "success" ] || \
+             [ "${{ needs.call-service.result }}" != "success" ] || \
              [ "${{ needs.member-web.result }}" != "success" ] || \
              [ "${{ needs.admin-portal.result }}" != "success" ] || \
              [ "${{ needs.docker-compose-validate.result }}" != "success" ]; then
@@ -320,4 +349,4 @@ jobs:
             exit 1
           fi
 
-          echo "SUCCESS: All 8 required CI checks passed."
+          echo "SUCCESS: All 9 required CI checks passed."
