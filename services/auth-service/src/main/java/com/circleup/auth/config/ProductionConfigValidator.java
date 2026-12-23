@@ -202,13 +202,13 @@ public class ProductionConfigValidator {
 		String rawTls = environment.getProperty("spring.data.redis.ssl.enabled");
 		if (rawTls == null || rawTls.isBlank()) {
 			throw new IllegalStateException(
-					"REDIS_SSL_ENABLED must be explicitly set to 'true' or 'false' in the prod profile."
+					"VALKEY_SSL_ENABLED must be explicitly set to 'true' or 'false' in the prod profile."
 			);
 		}
 		String normalized = rawTls.trim().toLowerCase(Locale.ROOT);
 		if (!"true".equals(normalized) && !"false".equals(normalized)) {
 			throw new IllegalStateException(
-					"REDIS_SSL_ENABLED must be either 'true' or 'false' in the prod profile."
+					"VALKEY_SSL_ENABLED must be either 'true' or 'false' in the prod profile."
 			);
 		}
 	}
