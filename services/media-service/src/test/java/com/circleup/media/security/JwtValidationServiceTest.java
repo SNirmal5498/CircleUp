@@ -144,4 +144,31 @@ class JwtValidationServiceTest {
 		}
 		return builder.compact();
 	}
+
+	@org.junit.jupiter.api.Test
+	void rejectsHs384AlgorithmAndMissingExpiration() throws Exception {
+		UUID uid = UUID.randomUUID();
+		String noExp = Jwts.builder()
+				.id(UUID.randomUUID().toString())
+				.issuer(TEST_ISSUER)
+				.subject(uid.toString())
+				.claim("tokenType", "ACCESS")
+				.claim("roles", List.of("ROLE_USER"))
+				.claim("ver", 0L)
+				.issuedAt(Date.from(FIXED_NOW))
+				.signWith(Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8)), Jwts.SIG.HS256)
+				.compact();
+		org.junit.jupiter.api.Assertions.assertFalse(jwtValidationService.isTokenValid(noExp));
+
+		String header = java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString("{\"alg\":\"HS384\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+		String payload = java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(("{\"iss\":\"" + TEST_ISSUER + "\",\"sub\":\"" + uid + "\",\"tokenType\":\"ACCESS\",\"ver\":0,\"exp\":" + FIXED_NOW.plusSeconds(600).getEpochSecond() + "}").getBytes(StandardCharsets.UTF_8));
+		String signingInput = header + "." + payload;
+		javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA384");
+		mac.init(new javax.crypto.spec.SecretKeySpec(TEST_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA384"));
+		String hs384 = signingInput + "." + java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(mac.doFinal(signingInput.getBytes(StandardCharsets.US_ASCII)));
+		org.junit.jupiter.api.Assertions.assertFalse(jwtValidationService.isTokenValid(hs384));
+	}
 }

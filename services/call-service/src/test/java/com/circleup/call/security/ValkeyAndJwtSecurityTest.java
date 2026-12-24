@@ -102,4 +102,30 @@ class ValkeyAndJwtSecurityTest {
 		when(valueOps.get(anyString())).thenThrow(new DataAccessResourceFailureException("Valkey down"));
 		assertEquals(AccessTokenVersionStore.ValidationStatus.UNAVAILABLE, versionService.validateTokenVersion(uid, 2));
 	}
+
+	@Test
+	void rejectsHs384AlgorithmAndMissingExpiration() {
+		UUID uid = UUID.randomUUID();
+		SecretKey key = Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
+		String hs384 = Jwts.builder()
+				.issuer(ISSUER)
+				.subject(uid.toString())
+				.claim("tokenType", "ACCESS")
+				.claim("roles", List.of("ROLE_MEMBER"))
+				.claim("ver", 2L)
+				.expiration(Date.from(NOW.plusSeconds(600)))
+				.signWith(key, Jwts.SIG.HS384)
+				.compact();
+		assertFalse(jwtService.isTokenValid(hs384));
+
+		String noExp = Jwts.builder()
+				.issuer(ISSUER)
+				.subject(uid.toString())
+				.claim("tokenType", "ACCESS")
+				.claim("roles", List.of("ROLE_MEMBER"))
+				.claim("ver", 2L)
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+		assertFalse(jwtService.isTokenValid(noExp));
+	}
 }

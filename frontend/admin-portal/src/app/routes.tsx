@@ -11,6 +11,7 @@ import { AdminLayout } from './layout/AdminLayout';
 import { AdminDashboardPlaceholderPage } from './pages/AdminDashboardPlaceholderPage';
 import { AdminNotFoundPage } from './pages/AdminNotFoundPage';
 import { AdminProtectedConsolePage } from './pages/AdminProtectedConsolePage';
+import { AdminReportsPage } from '../features/reports/pages/AdminReportsPage';
 import { AdminUnauthorizedPage } from './pages/AdminUnauthorizedPage';
 import { useAdminAuth } from './providers/adminAuthContext';
 
@@ -80,6 +81,7 @@ export function AdminRoutes() {
       <Route element={<AdminProtectedRoute />}>
         <Route element={<AdminLayout />}>
           <Route path="/dashboard" element={<AdminDashboardPlaceholderPage />} />
+          <Route path="/reports" element={<AdminReportsPage />} />
           <Route path="/console" element={<AdminProtectedConsolePage />} />
         </Route>
       </Route>

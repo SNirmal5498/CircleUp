@@ -1,6 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarIcon, CheckCircleIcon, UserIcon } from '../../../shared/components/Icons';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  CalendarIcon,
+  CheckCircleIcon,
+  FlagIcon,
+  MoreVerticalIcon,
+  UserIcon,
+} from '../../../shared/components/Icons';
 import { searchUsers, type UserSearchResult } from '../../profile/api/profileApi';
+import { ReportModal } from '../../reports/components/ReportModal';
+import type { ReportTargetType } from '../../reports/types/reportTypes';
 import type { GroupDetails, GroupRole } from '../types';
 import {
   formatMemberDisplayName,
@@ -74,6 +82,35 @@ export function GroupDetailsPanel({
   const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(null);
   const [inviteError, setInviteError] = useState('');
   const [inviting, setInviting] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: ReportTargetType;
+    targetId: string;
+    targetLabel: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!actionsMenuOpen) {
+      return;
+    }
+    function handleOutsideClick(event: MouseEvent) {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(event.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setActionsMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [actionsMenuOpen]);
 
   const createdLabel = formatDate(details.createdAt);
   const memberCountLabel =
@@ -254,6 +291,56 @@ export function GroupDetailsPanel({
           <button type="button" className="cu-btn cu-btn--sm" onClick={onBack}>
             Back to my groups
           </button>
+          <div ref={actionsMenuRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="cu-btn cu-btn--ghost cu-btn--sm"
+              aria-label="More group actions"
+              aria-haspopup="menu"
+              aria-expanded={actionsMenuOpen}
+              onClick={() => setActionsMenuOpen((open) => !open)}
+            >
+              <MoreVerticalIcon size={16} />
+            </button>
+            {actionsMenuOpen ? (
+              <div
+                role="menu"
+                aria-label="Group actions menu"
+                className="cu-card"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: 'calc(100% + 6px)',
+                  minWidth: '170px',
+                  padding: '6px',
+                  zIndex: 40,
+                  boxShadow: '0 10px 24px rgba(0, 0, 0, 0.25)',
+                }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cu-btn cu-btn--ghost cu-btn--sm"
+                  style={{
+                    width: '100%',
+                    justifyContent: 'flex-start',
+                    gap: '8px',
+                  }}
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    setReportTarget({
+                      targetType: 'GROUP',
+                      targetId: details.groupId,
+                      targetLabel: details.name,
+                    });
+                  }}
+                >
+                  <FlagIcon size={14} />
+                  Report Group
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -498,11 +585,38 @@ export function GroupDetailsPanel({
                     Remove
                   </button>
                 ) : null}
+                {currentUserId && member.userId !== currentUserId ? (
+                  <button
+                    type="button"
+                    className="cu-btn cu-btn--ghost cu-btn--sm"
+                    disabled={busy}
+                    aria-label={`Report ${displayName}`}
+                    onClick={() =>
+                      setReportTarget({
+                        targetType: 'USER',
+                        targetId: member.userId,
+                        targetLabel: displayName,
+                      })
+                    }
+                  >
+                    <FlagIcon size={13} />
+                    Report User
+                  </button>
+                ) : null}
               </div>
             </li>
           );
         })}
       </ul>
+
+      {reportTarget ? (
+        <ReportModal
+          targetType={reportTarget.targetType}
+          targetId={reportTarget.targetId}
+          targetLabel={reportTarget.targetLabel}
+          onClose={() => setReportTarget(null)}
+        />
+      ) : null}
     </section>
   );
 }

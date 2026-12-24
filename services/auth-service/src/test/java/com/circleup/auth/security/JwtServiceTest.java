@@ -171,4 +171,33 @@ class JwtServiceTest {
 
 		assertEquals(List.of("ROLE_USER"), jwtService.extractRoles(mixedRolesToken));
 	}
+
+	@Test
+	void rejectsUnsupportedAlgorithmAndMissingExpiration() throws Exception {
+		SecretKey key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+		String noExpToken = Jwts.builder()
+				.issuer(TEST_ISSUER)
+				.subject("user-123")
+				.claim("tokenType", "ACCESS")
+				.claim("roles", List.of("ROLE_USER"))
+				.issuedAt(Date.from(FIXED_NOW))
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+
+		assertFalse(jwtService.isTokenValid(noExpToken));
+		assertThrows(io.jsonwebtoken.JwtException.class, () -> jwtService.parseAndValidateToken(noExpToken));
+
+		String header = java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString("{\"alg\":\"HS384\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+		String payload = java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(("{\"iss\":\"" + TEST_ISSUER + "\",\"sub\":\"user-123\",\"tokenType\":\"ACCESS\",\"ver\":0,\"exp\":" + FIXED_NOW.plus(Duration.ofMinutes(15)).getEpochSecond() + "}").getBytes(StandardCharsets.UTF_8));
+		String signingInput = header + "." + payload;
+		javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA384");
+		mac.init(new javax.crypto.spec.SecretKeySpec(TEST_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA384"));
+		String hs384Token = signingInput + "." + java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(mac.doFinal(signingInput.getBytes(StandardCharsets.US_ASCII)));
+
+		assertFalse(jwtService.isTokenValid(hs384Token));
+		assertThrows(io.jsonwebtoken.JwtException.class, () -> jwtService.parseAndValidateToken(hs384Token));
+	}
 }
