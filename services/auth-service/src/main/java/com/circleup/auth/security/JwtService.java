@@ -1,21 +1,27 @@
 package com.circleup.auth.security;
 
 import com.circleup.auth.config.JwtProperties;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jws;
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -32,7 +38,8 @@ public class JwtService {
 	private static final String TOKEN_TYPE_ACCESS = "ACCESS";
 
 	private final JwtProperties jwtProperties;
-	private final SecretKey signingKey;
+	private final JwtDecoder decoder;
+	private final JwtEncoder encoder;
 	private final Clock clock;
 
 	@Autowired
@@ -47,7 +54,13 @@ public class JwtService {
 		this.jwtProperties = Objects.requireNonNull(jwtProperties, "jwtProperties must not be null");
 		this.clock = Objects.requireNonNull(clock, "clock must not be null");
 		this.jwtProperties.validate();
-		this.signingKey = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
+		SecretKey key = new SecretKeySpec(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+		NimbusJwtDecoder nimbusDecoder = NimbusJwtDecoder.withSecretKey(key)
+				.macAlgorithm(MacAlgorithm.HS256)
+				.build();
+		nimbusDecoder.setJwtValidator(this::validateClaims);
+		this.decoder = nimbusDecoder;
+		this.encoder = NimbusJwtEncoder.withSecretKey(key).algorithm(MacAlgorithm.HS256).build();
 	}
 
 	/**
@@ -76,40 +89,28 @@ public class JwtService {
 		Instant issuedAt = clock.instant();
 		Instant expiresAt = issuedAt.plus(jwtProperties.getAccessTokenExpiration());
 
-		return Jwts.builder()
+		JwtClaimsSet claims = JwtClaimsSet.builder()
 				.id(UUID.randomUUID().toString())
 				.issuer(jwtProperties.getIssuer())
 				.subject(subject)
 				.claim(CLAIM_TOKEN_TYPE, TOKEN_TYPE_ACCESS)
 				.claim(CLAIM_ROLES, normalizedRoles)
 				.claim(CLAIM_TOKEN_VERSION, tokenVersion)
-				.issuedAt(Date.from(issuedAt))
-				.expiration(Date.from(expiresAt))
-				.signWith(signingKey, Jwts.SIG.HS256)
-				.compact();
+				.issuedAt(issuedAt)
+				.expiresAt(expiresAt)
+				.build();
+		return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+				.getTokenValue();
 	}
 
 	/**
 	 * Validates the token signature, expiration, issuer, token type, and non-blank subject, returning parsed claims.
 	 */
-	public Claims parseAndValidateToken(String token) {
+	public Jwt parseAndValidateToken(String token) {
 		if (token == null || token.isBlank()) {
 			throw new IllegalArgumentException("JWT token must not be blank.");
 		}
-		Jws<Claims> jws = buildParser().parseSignedClaims(token);
-		String algorithm = jws.getHeader() != null ? jws.getHeader().getAlgorithm() : null;
-		if (!"HS256".equals(algorithm)) {
-			throw new JwtException("Unsupported JWT signing algorithm.");
-		}
-		Claims claims = jws.getPayload();
-		if (claims.getExpiration() == null) {
-			throw new JwtException("JWT expiration (exp) claim is required.");
-		}
-		String subject = claims.getSubject();
-		if (subject == null || subject.isBlank()) {
-			throw new IllegalArgumentException("JWT token subject must not be blank.");
-		}
-		return claims;
+		return decoder.decode(token);
 	}
 
 	/**
@@ -123,8 +124,8 @@ public class JwtService {
 	 * Extracts platform role names from a validated token.
 	 */
 	public List<String> extractRoles(String token) {
-		Claims claims = parseAndValidateToken(token);
-		Object rawRoles = claims.get(CLAIM_ROLES);
+		Jwt claims = parseAndValidateToken(token);
+		Object rawRoles = claims.getClaim(CLAIM_ROLES);
 		if (!(rawRoles instanceof List<?> roleList)) {
 			return Collections.emptyList();
 		}
@@ -138,11 +139,11 @@ public class JwtService {
 	/**
 	 * Extracts the per-user token version claim from parsed JWT claims, or null if missing/invalid.
 	 */
-	public static Long extractTokenVersion(Claims claims) {
+	public static Long extractTokenVersion(Jwt claims) {
 		if (claims == null) {
 			return null;
 		}
-		Object raw = claims.get(CLAIM_TOKEN_VERSION);
+		Object raw = claims.getClaim(CLAIM_TOKEN_VERSION);
 		if (raw instanceof Number number) {
 			long version = number.longValue();
 			return version >= 0 ? version : null;
@@ -154,8 +155,7 @@ public class JwtService {
 	 * Extracts the expiration timestamp from a validated token.
 	 */
 	public Instant extractExpiration(String token) {
-		Date expiration = parseAndValidateToken(token).getExpiration();
-		return expiration != null ? expiration.toInstant() : null;
+		return parseAndValidateToken(token).getExpiresAt();
 	}
 
 	/**
@@ -166,19 +166,45 @@ public class JwtService {
 			return false;
 		}
 		try {
-			Claims claims = parseAndValidateToken(token);
+			Jwt claims = parseAndValidateToken(token);
 			return claims.getSubject() != null && !claims.getSubject().isBlank();
 		} catch (JwtException | IllegalArgumentException ex) {
 			return false;
 		}
 	}
 
-	private JwtParser buildParser() {
-		return Jwts.parser()
-				.verifyWith(signingKey)
-				.requireIssuer(jwtProperties.getIssuer())
-				.require(CLAIM_TOKEN_TYPE, TOKEN_TYPE_ACCESS)
-				.clock(() -> Date.from(clock.instant()))
-				.build();
+	private OAuth2TokenValidatorResult validateClaims(Jwt jwt) {
+		if (jwt.getHeaders().containsKey("zip")) {
+			throw new BadJwtException("Compressed JWTs are not supported.");
+		}
+		Instant expiration = jwt.getExpiresAt();
+		if (expiration == null) {
+			throw new BadJwtException("JWT expiration (exp) claim is required.");
+		}
+		Instant now = clock.instant();
+		if (!now.isBefore(expiration)) {
+			throw new ExpiredTokenException();
+		}
+		Instant notBefore = jwt.getNotBefore();
+		if (notBefore != null && now.isBefore(notBefore)) {
+			throw new BadJwtException("JWT is not valid yet.");
+		}
+		if (!jwtProperties.getIssuer().equals(jwt.getClaims().get("iss"))) {
+			throw new BadJwtException("JWT issuer is invalid.");
+		}
+		if (!TOKEN_TYPE_ACCESS.equals(jwt.getClaim(CLAIM_TOKEN_TYPE))) {
+			throw new BadJwtException("JWT tokenType is invalid.");
+		}
+		String subject = jwt.getSubject();
+		if (subject == null || subject.isBlank()) {
+			throw new IllegalArgumentException("JWT token subject must not be blank.");
+		}
+		return OAuth2TokenValidatorResult.success();
+	}
+
+	static final class ExpiredTokenException extends BadJwtException {
+		ExpiredTokenException() {
+			super("JWT has expired.");
+		}
 	}
 }

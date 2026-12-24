@@ -1,12 +1,10 @@
 package com.circleup.auth.security;
 
 import com.circleup.auth.config.JwtProperties;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.IncorrectClaimException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import io.jsonwebtoken.security.SignatureException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -52,13 +50,13 @@ class JwtServiceTest {
 		assertNotNull(token);
 		assertEquals(3, token.split("\\.").length);
 
-		Claims claims = jwtService.parseAndValidateToken(token);
+		Jwt claims = jwtService.parseAndValidateToken(token);
 		assertEquals("user-123", claims.getSubject());
-		assertEquals(TEST_ISSUER, claims.getIssuer());
-		assertEquals("ACCESS", claims.get("tokenType", String.class));
+		assertEquals(TEST_ISSUER, claims.getClaimAsString("iss"));
+		assertEquals("ACCESS", claims.getClaimAsString("tokenType"));
 		assertEquals(List.of("ROLE_USER"), jwtService.extractRoles(token));
 		assertEquals(FIXED_NOW.plus(Duration.ofMinutes(15)), jwtService.extractExpiration(token));
-		assertFalse(claims.containsKey("password"));
+		assertFalse(claims.hasClaim("password"));
 	}
 
 	@Test
@@ -67,6 +65,40 @@ class JwtServiceTest {
 
 		assertTrue(jwtService.isTokenValid(token));
 		assertEquals("member@circleup.local", jwtService.extractSubject(token));
+	}
+
+	@Test
+	void accessTokenRemainsCompatibleWithTheLegacyVerifier() {
+		String token = jwtService.generateAccessToken("user-123", List.of("ROLE_USER"), 7L);
+		SecretKey key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+		var claims = Jwts.parser()
+				.verifyWith(key)
+				.clock(() -> Date.from(FIXED_NOW))
+				.build()
+				.parseSignedClaims(token)
+				.getPayload();
+
+		assertEquals(TEST_ISSUER, claims.getIssuer());
+		assertEquals("user-123", claims.getSubject());
+		assertEquals("ACCESS", claims.get("tokenType"));
+		assertEquals(List.of("ROLE_USER"), claims.get("roles"));
+		assertEquals(7L, ((Number) claims.get("ver")).longValue());
+	}
+
+	@Test
+	void rejectsCompressedAccessToken() {
+		SecretKey key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+		String token = Jwts.builder()
+				.issuer(TEST_ISSUER)
+				.subject("user-123")
+				.claim("tokenType", "ACCESS")
+				.expiration(Date.from(FIXED_NOW.plus(Duration.ofMinutes(15))))
+				.compressWith(Jwts.ZIP.DEF)
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+
+		assertFalse(jwtService.isTokenValid(token));
+		assertThrows(BadJwtException.class, () -> jwtService.parseAndValidateToken(token));
 	}
 
 	@Test
@@ -79,7 +111,7 @@ class JwtServiceTest {
 		);
 
 		assertFalse(laterJwtService.isTokenValid(token));
-		assertThrows(ExpiredJwtException.class, () -> laterJwtService.parseAndValidateToken(token));
+		assertThrows(JwtService.ExpiredTokenException.class, () -> laterJwtService.parseAndValidateToken(token));
 	}
 
 	@Test
@@ -93,7 +125,7 @@ class JwtServiceTest {
 		String foreignSignedToken = otherSigner.generateAccessToken("user-123");
 
 		assertFalse(jwtService.isTokenValid(foreignSignedToken));
-		assertThrows(SignatureException.class, () -> jwtService.parseAndValidateToken(foreignSignedToken));
+		assertThrows(BadJwtException.class, () -> jwtService.parseAndValidateToken(foreignSignedToken));
 	}
 
 	@Test
@@ -110,7 +142,7 @@ class JwtServiceTest {
 		String wrongIssuerToken = wrongIssuerService.generateAccessToken("user-123");
 
 		assertFalse(jwtService.isTokenValid(wrongIssuerToken));
-		assertThrows(IncorrectClaimException.class, () -> jwtService.parseAndValidateToken(wrongIssuerToken));
+		assertThrows(BadJwtException.class, () -> jwtService.parseAndValidateToken(wrongIssuerToken));
 	}
 
 	@Test
@@ -126,7 +158,7 @@ class JwtServiceTest {
 				.compact();
 
 		assertFalse(jwtService.isTokenValid(refreshLikeToken));
-		assertThrows(IncorrectClaimException.class, () -> jwtService.parseAndValidateToken(refreshLikeToken));
+		assertThrows(BadJwtException.class, () -> jwtService.parseAndValidateToken(refreshLikeToken));
 	}
 
 	@Test
@@ -185,7 +217,7 @@ class JwtServiceTest {
 				.compact();
 
 		assertFalse(jwtService.isTokenValid(noExpToken));
-		assertThrows(io.jsonwebtoken.JwtException.class, () -> jwtService.parseAndValidateToken(noExpToken));
+		assertThrows(org.springframework.security.oauth2.jwt.JwtException.class, () -> jwtService.parseAndValidateToken(noExpToken));
 
 		String header = java.util.Base64.getUrlEncoder().withoutPadding()
 				.encodeToString("{\"alg\":\"HS384\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
@@ -198,6 +230,6 @@ class JwtServiceTest {
 				.encodeToString(mac.doFinal(signingInput.getBytes(StandardCharsets.US_ASCII)));
 
 		assertFalse(jwtService.isTokenValid(hs384Token));
-		assertThrows(io.jsonwebtoken.JwtException.class, () -> jwtService.parseAndValidateToken(hs384Token));
+		assertThrows(org.springframework.security.oauth2.jwt.JwtException.class, () -> jwtService.parseAndValidateToken(hs384Token));
 	}
 }

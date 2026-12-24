@@ -1,0 +1,7 @@
+# Verified auth-service test fixtures in these exact historical commits only.
+# Dummy JWT secret used to test validation and redaction.
+7d56c97270ff28f65b3193fde80d645edde930a5:services/auth-service/src/test/java/com/circleup/auth/config/ProductionConfigValidatorTest.java:generic-api-key:346
+# Deliberately invalid JWT used to test rejection and log redaction.
+67bd0711763ae6a1c31cddf1f4a32bb76180bc66:services/auth-service/src/test/java/com/circleup/auth/controller/AuthSecurityAndEdgeCaseTest.java:jwt:395
+# Dummy exception details used to verify the public error response.
+d69ddf472b1b6d3f93afa8d2f34313955beea110:services/auth-service/src/test/java/com/circleup/auth/exception/ErrorHandlingAndLoggingTest.java:generic-api-key:52

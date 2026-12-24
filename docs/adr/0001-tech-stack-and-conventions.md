@@ -144,10 +144,10 @@ Cross-cutting changes (routes, Compose entries, `.env.example` variables, fronte
 
 ## 6. Health Endpoint Conventions
 
-> **Approval Status Notice:** Existing `auth-service` exposes `management.endpoints.web.exposure.include=health,info`. The standardized health path structure and response expectations below are **[PROPOSED — Pending Team Approval]**.
+> **Approval Status Notice:** Auth Service exposes only the health endpoint. The standardized health path structure and response expectations below are **[PROPOSED — Pending Team Approval]**.
 
 1. **Spring Boot Actuator Baseline (PROPOSED):**
-   - Every Java/Spring Boot service enables `spring-boot-starter-actuator` and exposes `/actuator/health` and `/actuator/info`.
+   - Every Java/Spring Boot service enables `spring-boot-starter-actuator` and exposes `/actuator/health`.
    - Docker Compose `healthcheck` directives and CI readiness checks poll `http://<service>:<port>/actuator/health` (expecting HTTP `200` and `"status": "UP"`).
    - Detailed health components (`management.endpoint.health.show-details=when_authorized` or `never` externally) should **not** leak internal DB credentials or host details to unauthenticated callers through NGINX.
 2. **Gateway Health Endpoint (PROPOSED):**
