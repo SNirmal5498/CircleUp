@@ -10,10 +10,10 @@ export interface PlannedAdminFeatureSlot {
 
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { label: 'Admin Dashboard', to: '/dashboard' },
+  { label: 'Moderation Reports', to: '/reports' },
   { label: 'Admin Console', to: '/console' },
 ];
 
 export const PLANNED_ADMIN_FEATURE_SLOTS: PlannedAdminFeatureSlot[] = [
   { label: 'Platform Rules', owner: 'Agent 3' },
-  { label: 'Moderation Reports', owner: 'Agent 4' },
 ];

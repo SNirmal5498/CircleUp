@@ -2,6 +2,7 @@ package com.circleup.call.security;
 
 import com.circleup.call.config.JwtProperties;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
@@ -51,7 +52,15 @@ public class JwtValidationService {
 		if (token == null || token.isBlank()) {
 			throw new IllegalArgumentException("JWT token must not be blank.");
 		}
-		Claims claims = buildParser().parseSignedClaims(token).getPayload();
+		Jws<Claims> jws = buildParser().parseSignedClaims(token);
+		String algorithm = jws.getHeader() != null ? jws.getHeader().getAlgorithm() : null;
+		if (!"HS256".equals(algorithm)) {
+			throw new JwtException("Unsupported JWT signing algorithm.");
+		}
+		Claims claims = jws.getPayload();
+		if (claims.getExpiration() == null) {
+			throw new JwtException("JWT expiration (exp) claim is required.");
+		}
 		String subject = claims.getSubject();
 		if (subject == null || subject.isBlank()) {
 			throw new IllegalArgumentException("JWT subject (sub) must not be blank.");

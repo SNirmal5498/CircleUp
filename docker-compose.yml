@@ -401,6 +401,7 @@ services:
       VALKEY_USERNAME: ${VALKEY_USERNAME:-}
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
       VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}}
       AUTH_REFRESH_TOKEN_KEY_PREFIX: ${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}
       # Internal gRPC server (TLS 1.2/1.3 + mandatory mTLS)
       GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
@@ -523,6 +524,60 @@ services:
       start_period: 10s
       retries: 3
 
+  report-service:
+    build:
+      context: ./services/report-service
+      dockerfile: Dockerfile
+    image: circleup-report-service:1.0
+    container_name: circleup-report
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${REPORT_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'report_service' schema
+      REPORT_DB_URL: ${REPORT_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=report_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      REPORT_DB_USERNAME: ${REPORT_DB_USERNAME:-${MEDIA_DB_USERNAME}}
+      REPORT_DB_PASSWORD: ${REPORT_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      # Option A runtime-only isolation: migrations run separately under circleup_wxgv_user
+      SPRING_FLYWAY_ENABLED: ${REPORT_FLYWAY_ENABLED:-false}
+      REPORT_FLYWAY_CREATE_SCHEMAS: ${REPORT_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Per-user report creation rate limiting (keyed by validated JWT sub)
+      REPORT_RATE_LIMIT_ENABLED: ${REPORT_RATE_LIMIT_ENABLED:-true}
+      REPORT_RATE_LIMIT_MAX_REQUESTS: ${REPORT_RATE_LIMIT_MAX_REQUESTS:-10}
+      REPORT_RATE_LIMIT_WINDOW: ${REPORT_RATE_LIMIT_WINDOW:-1m}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8090/actuator/health | grep -q UP"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
   gateway:
     build:
       context: ./gateway/nginx
@@ -550,6 +605,7 @@ services:
       MEDIA_UPSTREAM_HOST: ${MEDIA_UPSTREAM_HOST:-circleup-media}
       EXPENSE_UPSTREAM_HOST: ${EXPENSE_UPSTREAM_HOST:-circleup-expense}
       CALL_UPSTREAM_HOST: ${CALL_UPSTREAM_HOST:-circleup-call}
+      REPORT_UPSTREAM_HOST: ${REPORT_UPSTREAM_HOST:-circleup-report}
     networks:
       - circleup-net
     healthcheck:

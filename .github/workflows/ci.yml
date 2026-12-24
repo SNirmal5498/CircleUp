@@ -153,6 +153,28 @@ jobs:
         working-directory: services/call-service
         run: mvn -B test
 
+  report-service:
+    name: Report Service - Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: services/report-service/pom.xml
+
+      - name: Verify Maven
+        run: mvn -version
+
+      - name: Run Maven tests
+        working-directory: services/report-service
+        run: mvn -B test
+
   # ==========================================================================
   # Layer 2: Frontend Applications (run after all 5 backend jobs succeed)
   # ==========================================================================
@@ -167,6 +189,7 @@ jobs:
       - expense-service
       - media-service
       - call-service
+      - report-service
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -204,6 +227,7 @@ jobs:
       - expense-service
       - media-service
       - call-service
+      - report-service
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -282,7 +306,8 @@ jobs:
             services/group-service/src/main \
             services/expense-service/src/main \
             services/media-service/src/main \
-            services/call-service/src/main; then
+            services/call-service/src/main \
+            services/report-service/src/main; then
             echo "ERROR: Insecure TLS configuration detected!"
             exit 1
           fi
@@ -319,6 +344,7 @@ jobs:
       - expense-service
       - media-service
       - call-service
+      - report-service
       - member-web
       - admin-portal
       - docker-compose-validate
@@ -332,6 +358,7 @@ jobs:
           echo "Expense Service - Build & Test:           ${{ needs.expense-service.result }}"
           echo "Media Service - Build & Test:             ${{ needs.media-service.result }}"
           echo "Call Service - Build & Test:              ${{ needs.call-service.result }}"
+          echo "Report Service - Build & Test:            ${{ needs.report-service.result }}"
           echo "Member Web - Lint, Test & Build:          ${{ needs.member-web.result }}"
           echo "Admin Portal - Lint, Test & Build:        ${{ needs.admin-portal.result }}"
           echo "Docker Compose - Configuration Validation: ${{ needs.docker-compose-validate.result }}"
@@ -342,6 +369,7 @@ jobs:
              [ "${{ needs.expense-service.result }}" != "success" ] || \
              [ "${{ needs.media-service.result }}" != "success" ] || \
              [ "${{ needs.call-service.result }}" != "success" ] || \
+             [ "${{ needs.report-service.result }}" != "success" ] || \
              [ "${{ needs.member-web.result }}" != "success" ] || \
              [ "${{ needs.admin-portal.result }}" != "success" ] || \
              [ "${{ needs.docker-compose-validate.result }}" != "success" ]; then
@@ -349,4 +377,4 @@ jobs:
             exit 1
           fi
 
-          echo "SUCCESS: All 9 required CI checks passed."
+          echo "SUCCESS: All 10 required CI checks passed."

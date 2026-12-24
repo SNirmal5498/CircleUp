@@ -157,4 +157,36 @@ class JwtValidationAndRevocationTest {
             SecurityContextHolder.clearContext();
         }
     }
+
+    @Test
+    void rejectsHs384AlgorithmAndMissingExpiration() {
+        JwtValidationService svc = new JwtValidationService(props());
+        UUID uid = UUID.randomUUID();
+        Instant future = Instant.now().plusSeconds(600);
+
+        String hs384 = Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .issuer("circleup-auth-service")
+                .subject(uid.toString())
+                .claim("tokenType", "ACCESS")
+                .claim("roles", List.of("ROLE_USER"))
+                .claim("ver", 0L)
+                .issuedAt(Date.from(Instant.now().minusSeconds(60)))
+                .expiration(Date.from(future))
+                .signWith(KEY, Jwts.SIG.HS384)
+                .compact();
+        assertThat(svc.isTokenValid(hs384)).isFalse();
+
+        String noExp = Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .issuer("circleup-auth-service")
+                .subject(uid.toString())
+                .claim("tokenType", "ACCESS")
+                .claim("roles", List.of("ROLE_USER"))
+                .claim("ver", 0L)
+                .issuedAt(Date.from(Instant.now().minusSeconds(60)))
+                .signWith(KEY, Jwts.SIG.HS256)
+                .compact();
+        assertThat(svc.isTokenValid(noExp)).isFalse();
+    }
 }

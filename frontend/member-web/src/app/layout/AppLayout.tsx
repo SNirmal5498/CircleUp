@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ActivityIcon,
   BellIcon,
   BrandMarkIcon,
   CalendarIcon,
@@ -47,6 +48,8 @@ function renderNavIcon(icon: NavIconKey, size = 17) {
       return <BellIcon size={size} />;
     case 'calls':
       return <PhoneIcon size={size} />;
+    case 'reports':
+      return <ActivityIcon size={size} />;
   }
 }
 
@@ -70,6 +73,10 @@ function getPageTitle(pathname: string): string {
       return 'Invitations';
     case '/media':
       return 'Media Albums';
+    case '/calls':
+      return 'Calls';
+    case '/reports':
+      return 'Reports';
     case '/unauthorized':
       return 'Access Required';
     default:
