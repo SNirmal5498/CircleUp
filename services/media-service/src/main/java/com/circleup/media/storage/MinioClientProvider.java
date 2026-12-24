@@ -2,12 +2,14 @@ package com.circleup.media.storage;
 
 import com.circleup.media.config.MinioProperties;
 import io.minio.MinioClient;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * Lazily builds internal and public MinioClient instances from MinioProperties.
  */
 @Component
+@ConditionalOnProperty(name = "circleup.storage.provider", havingValue = "minio", matchIfMissing = true)
 public class MinioClientProvider {
 
 	private final MinioProperties minioProperties;

@@ -5,6 +5,13 @@
 application-local.yml
 application-local.yaml
 
+# Local Docker Compose overrides and cloud credentials
+docker-compose.local.yml
+.aws/
+*.pem
+*.key
+credentials.json
+
 # Java
 *.class
 *.jar

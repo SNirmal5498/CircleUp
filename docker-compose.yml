@@ -115,6 +115,7 @@ services:
       retries: 3
 
   minio:
+    profiles: ["minio"]
     image: cgr.dev/chainguard/minio:latest
     container_name: circleup-minio
     command: server /data --console-address ":9001"
@@ -161,6 +162,7 @@ services:
     depends_on:
       minio:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
     environment:
@@ -183,6 +185,13 @@ services:
       REDIS_USERNAME: ${REDIS_USERNAME:-}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Storage provider selector: minio (local default) | s3 (AWS S3)
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-minio}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      S3_PRESIGNED_URL_EXPIRY: ${S3_PRESIGNED_URL_EXPIRY:-15m}
+      S3_DOWNLOAD_URL_EXPIRY: ${S3_DOWNLOAD_URL_EXPIRY:-15m}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
       # MinIO object storage (internal endpoint for server ops, public for presigned browser URLs)
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
