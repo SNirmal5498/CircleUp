@@ -40,26 +40,35 @@ jobs:
           cache: maven
           cache-dependency-path: 'services/**/pom.xml'
 
-      - name: Resolve Maven dependencies
+      - name: Generate Maven dependency inventories
         run: |
-          set -e
           for pom in services/*/pom.xml; do
-            echo "Resolving $pom"
-            mvn -B -f "$pom" dependency:resolve
+            echo "Generating dependency inventory for $pom"
+            mvn -B -f "$pom" -DoutputFormat=json \
+              org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
+            test -s "${pom%/pom.xml}/target/bom.json"
           done
 
       - name: Run Trivy
         run: |
           docker run --rm \
             -v "$PWD:/project:ro" \
-            -v "$HOME/.m2:/root/.m2:ro" \
+            --entrypoint /bin/sh \
             aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-            fs \
-            --scanners vuln,misconfig \
-            --severity HIGH,CRITICAL \
-            --timeout 10m \
-            --exit-code 1 \
-            /project
+            -c '
+              status=0
+              # Maven already resolved the Java dependency graph into each SBOM.
+              trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL \
+                --skip-files "**/pom.xml" --skip-dirs "**/target" \
+                --timeout 10m --exit-code 1 /project || status=1
+              for pom in /project/services/*/pom.xml; do
+                sbom="${pom%/pom.xml}/target/bom.json"
+                echo "Scanning $sbom"
+                trivy sbom --scanners vuln --severity HIGH,CRITICAL \
+                  --timeout 10m --exit-code 1 "$sbom" || status=1
+              done
+              exit "$status"
+            '
 
 
   # 2. Secret detection

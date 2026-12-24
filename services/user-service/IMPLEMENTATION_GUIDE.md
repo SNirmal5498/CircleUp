@@ -199,7 +199,7 @@ Property-by-property rationale:
 | `spring.jpa.show-sql=true` | Developer aid: prints executed SQL during local runs. |
 | `spring.flyway.enabled/locations/schemas/default-schema` | Turns Flyway on, points it at `db/migration`, and confines it to `user_service`. |
 | `spring.flyway.create-schemas=false` | Fails rather than creating schemas/permissions itself. |
-| `management.endpoints.web.exposure.include=health` | Exposes exactly one actuator endpoint — nothing extra is publicly reachable. |
+| Actuator web exposure | Exposes exactly one actuator endpoint — nothing extra is publicly reachable. |
 
 ## 12. How to start the application
 

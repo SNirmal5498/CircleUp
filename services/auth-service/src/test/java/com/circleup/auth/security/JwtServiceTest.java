@@ -5,6 +5,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.IncorrectClaimException;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import io.jsonwebtoken.security.SignatureException;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,6 +68,22 @@ class JwtServiceTest {
 
 		assertTrue(jwtService.isTokenValid(token));
 		assertEquals("member@circleup.local", jwtService.extractSubject(token));
+	}
+
+	@Test
+	void rejectsCompressedAccessToken() {
+		SecretKey key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+		String token = Jwts.builder()
+				.issuer(TEST_ISSUER)
+				.subject("user-123")
+				.claim("tokenType", "ACCESS")
+				.expiration(Date.from(FIXED_NOW.plus(Duration.ofMinutes(15))))
+				.compressWith(Jwts.ZIP.DEF)
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
+
+		assertFalse(jwtService.isTokenValid(token));
+		assertThrows(UnsupportedJwtException.class, () -> jwtService.parseAndValidateToken(token));
 	}
 
 	@Test

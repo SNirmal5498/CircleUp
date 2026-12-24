@@ -174,7 +174,9 @@ public class JwtService {
 	}
 
 	private JwtParser buildParser() {
+		// CircleUp issues uncompressed signed access tokens. Disable JWT decompression.
 		return Jwts.parser()
+				.zip().clear().and()
 				.verifyWith(signingKey)
 				.requireIssuer(jwtProperties.getIssuer())
 				.require(CLAIM_TOKEN_TYPE, TOKEN_TYPE_ACCESS)
