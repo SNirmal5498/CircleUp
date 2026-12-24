@@ -1,7 +1,7 @@
 package com.circleup.report.security;
 
 import com.circleup.report.config.JwtProperties;
-import io.jsonwebtoken.Claims;
+import org.springframework.security.oauth2.jwt.Jwt;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,7 +69,7 @@ class ValkeyAndJwtSecurityTest {
 		UUID uid = UUID.randomUUID();
 		String valid = signToken(SECRET, uid.toString(), 2, "ACCESS", ISSUER, NOW.plusSeconds(600));
 		assertTrue(jwtService.isTokenValid(valid));
-		Claims claims = jwtService.parseAndValidateToken(valid);
+		Jwt claims = jwtService.parseAndValidateToken(valid);
 		assertEquals(uid, jwtService.extractUserId(claims));
 		assertEquals(2L, JwtValidationService.extractTokenVersion(claims));
 

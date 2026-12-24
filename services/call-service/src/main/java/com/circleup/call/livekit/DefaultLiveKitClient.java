@@ -1,8 +1,6 @@
 package com.circleup.call.livekit;
 
 import com.circleup.call.config.LiveKitProperties;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,17 +8,23 @@ import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.JwtEncodingException;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
-import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -111,21 +115,19 @@ public class DefaultLiveKitClient implements LiveKitClient {
 		Instant now = clock.instant();
 		Duration ttl = safePositive(properties.getTokenTtl(), Duration.ofMinutes(15));
 		Instant expiresAt = now.plus(ttl);
-		SecretKey key = Keys.hmacShaKeyFor(properties.getApiSecret().getBytes(StandardCharsets.UTF_8));
-		String jwt = Jwts.builder()
+		JwtClaimsSet claims = JwtClaimsSet.builder()
 				.issuer(properties.getApiKey())
 				.subject(userId.toString())
-				.notBefore(Date.from(now))
-				.expiration(Date.from(expiresAt))
+				.notBefore(now)
+				.expiresAt(expiresAt)
 				.claim("video", Map.of(
 						"roomJoin", true,
 						"room", roomName,
 						"canPublish", true,
 						"canSubscribe", true
 				))
-				.signWith(key, Jwts.SIG.HS256)
-				.compact();
-		return new LiveKitAccessToken(jwt, resolvedPublicUrl(), expiresAt);
+				.build();
+		return new LiveKitAccessToken(signToken(claims), resolvedPublicUrl(), expiresAt);
 	}
 
 	String resolvedPublicUrl() {
@@ -137,14 +139,24 @@ public class DefaultLiveKitClient implements LiveKitClient {
 
 	String signAdminToken(Map<String, Object> videoGrant) {
 		Instant now = clock.instant();
-		SecretKey key = Keys.hmacShaKeyFor(properties.getApiSecret().getBytes(StandardCharsets.UTF_8));
-		return Jwts.builder()
+		JwtClaimsSet claims = JwtClaimsSet.builder()
 				.issuer(properties.getApiKey())
-				.notBefore(Date.from(now))
-				.expiration(Date.from(now.plus(Duration.ofMinutes(2))))
+				.notBefore(now)
+				.expiresAt(now.plus(Duration.ofMinutes(2)))
 				.claim("video", videoGrant)
-				.signWith(key, Jwts.SIG.HS256)
-				.compact();
+				.build();
+		return signToken(claims);
+	}
+
+	private String signToken(JwtClaimsSet claims) {
+		SecretKey key = new SecretKeySpec(properties.getApiSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+		try {
+			return NimbusJwtEncoder.withSecretKey(key).algorithm(MacAlgorithm.HS256).build()
+					.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+					.getTokenValue();
+		} catch (JwtEncodingException ex) {
+			throw new LiveKitUnavailableException("Unable to sign a LiveKit token.", ex);
+		}
 	}
 
 	private void ensureConfigured() {

@@ -1,13 +1,10 @@
 package com.circleup.expense.security;
 
 import com.circleup.expense.config.JwtProperties;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.IncorrectClaimException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.security.Keys;
-import io.jsonwebtoken.security.SignatureException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -51,7 +48,7 @@ class JwtValidationServiceTest {
 				List.of("ROLE_USER", "ROLE_ADMIN"), 3L, FIXED_NOW, FIXED_NOW.plus(Duration.ofMinutes(15)));
 
 		assertTrue(jwtValidationService.isTokenValid(token));
-		Claims claims = jwtValidationService.parseAndValidateToken(token);
+		Jwt claims = jwtValidationService.parseAndValidateToken(token);
 		assertEquals(UUID.fromString(USER_UUID), jwtValidationService.extractUserId(claims));
 		assertEquals(List.of("ROLE_USER", "ROLE_ADMIN"), jwtValidationService.extractRoles(claims));
 		assertEquals(3L, JwtValidationService.extractTokenVersion(claims));
@@ -62,22 +59,22 @@ class JwtValidationServiceTest {
 		String badSig = buildTestToken(OTHER_SECRET, TEST_ISSUER, USER_UUID, "ACCESS",
 				List.of("ROLE_USER"), 0L, FIXED_NOW, FIXED_NOW.plus(Duration.ofMinutes(15)));
 		assertFalse(jwtValidationService.isTokenValid(badSig));
-		assertThrows(SignatureException.class, () -> jwtValidationService.parseAndValidateToken(badSig));
+		assertThrows(BadJwtException.class, () -> jwtValidationService.parseAndValidateToken(badSig));
 
 		String expired = buildTestToken(TEST_SECRET, TEST_ISSUER, USER_UUID, "ACCESS",
 				List.of("ROLE_USER"), 0L, FIXED_NOW.minus(Duration.ofMinutes(20)), FIXED_NOW.minus(Duration.ofMinutes(5)));
 		assertFalse(jwtValidationService.isTokenValid(expired));
-		assertThrows(ExpiredJwtException.class, () -> jwtValidationService.parseAndValidateToken(expired));
+		assertThrows(JwtValidationService.ExpiredTokenException.class, () -> jwtValidationService.parseAndValidateToken(expired));
 
 		String wrongIssuer = buildTestToken(TEST_SECRET, "other-issuer", USER_UUID, "ACCESS",
 				List.of("ROLE_USER"), 0L, FIXED_NOW, FIXED_NOW.plus(Duration.ofMinutes(15)));
 		assertFalse(jwtValidationService.isTokenValid(wrongIssuer));
-		assertThrows(IncorrectClaimException.class, () -> jwtValidationService.parseAndValidateToken(wrongIssuer));
+		assertThrows(BadJwtException.class, () -> jwtValidationService.parseAndValidateToken(wrongIssuer));
 
 		String refreshToken = buildTestToken(TEST_SECRET, TEST_ISSUER, USER_UUID, "REFRESH",
 				List.of("ROLE_USER"), 0L, FIXED_NOW, FIXED_NOW.plus(Duration.ofMinutes(15)));
 		assertFalse(jwtValidationService.isTokenValid(refreshToken));
-		assertThrows(IncorrectClaimException.class, () -> jwtValidationService.parseAndValidateToken(refreshToken));
+		assertThrows(BadJwtException.class, () -> jwtValidationService.parseAndValidateToken(refreshToken));
 	}
 
 	@Test
@@ -85,7 +82,7 @@ class JwtValidationServiceTest {
 		String nonUuid = buildTestToken(TEST_SECRET, TEST_ISSUER, "not-a-uuid", "ACCESS",
 				List.of("ROLE_USER"), 0L, FIXED_NOW, FIXED_NOW.plus(Duration.ofMinutes(15)));
 		assertFalse(jwtValidationService.isTokenValid(nonUuid));
-		Claims nonUuidClaims = jwtValidationService.parseAndValidateToken(nonUuid);
+		Jwt nonUuidClaims = jwtValidationService.parseAndValidateToken(nonUuid);
 		assertThrows(IllegalArgumentException.class, () -> jwtValidationService.extractUserId(nonUuidClaims));
 
 		String missingVer = buildTestToken(TEST_SECRET, TEST_ISSUER, USER_UUID, "ACCESS",
@@ -99,17 +96,17 @@ class JwtValidationServiceTest {
 		assertNull(JwtValidationService.extractTokenVersion(jwtValidationService.parseAndValidateToken(negativeVer)));
 
 		assertFalse(jwtValidationService.isTokenValid("malformed.jwt.token"));
-		assertThrows(MalformedJwtException.class, () -> jwtValidationService.parseAndValidateToken("malformed.jwt.token"));
+		assertThrows(BadJwtException.class, () -> jwtValidationService.parseAndValidateToken("malformed.jwt.token"));
 	}
 
 	@Test
 	void rejectsFractionalStringAndNullTokenVersions() {
-		assertEquals(0L, JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 0).build()));
-		assertEquals(42L, JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 42L).build()));
-		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 1.5).build()));
-		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", 1.0).build()));
-		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", "2").build()));
-		assertNull(JwtValidationService.extractTokenVersion(Jwts.claims().add("ver", -3).build()));
+		assertEquals(0L, JwtValidationService.extractTokenVersion(Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 0).build()));
+		assertEquals(42L, JwtValidationService.extractTokenVersion(Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 42L).build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 1.5).build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 1.0).build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", "2").build()));
+		assertNull(JwtValidationService.extractTokenVersion(Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", -3).build()));
 		assertNull(JwtValidationService.extractTokenVersion(null));
 	}
 
