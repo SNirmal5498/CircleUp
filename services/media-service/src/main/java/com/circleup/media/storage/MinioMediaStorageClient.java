@@ -10,6 +10,7 @@ import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
 import io.minio.errors.ErrorResponseException;
 import io.minio.http.Method;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit;
  * Uses the public endpoint for browser presigned PUT URLs and the internal endpoint for backend stat/delete calls.
  */
 @Component
+@ConditionalOnProperty(name = "circleup.storage.provider", havingValue = "minio", matchIfMissing = true)
 public class MinioMediaStorageClient implements MediaStorageClient {
 
 	private static final String ERROR_CODE_NO_SUCH_KEY = "NoSuchKey";
