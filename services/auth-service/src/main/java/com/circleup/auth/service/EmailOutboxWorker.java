@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -101,7 +102,7 @@ public class EmailOutboxWorker {
 	 * Returns the number of messages claimed and attempted by this invocation.
 	 */
 	public int processPendingBatch() {
-		Instant now = clock.instant();
+		Instant now = now();
 		recoverStaleClaims(now);
 
 		int batchSize = Math.max(1, properties.getBatchSize());
@@ -131,7 +132,7 @@ public class EmailOutboxWorker {
 		}
 
 		// Never dispatch already-expired verification/reset links; wipe payload immediately.
-		Instant now = clock.instant();
+		Instant now = now();
 		if (!claimed.expiresAt().isAfter(now)) {
 			markExpired(claimed, now);
 			return true;
@@ -159,7 +160,7 @@ public class EmailOutboxWorker {
 	}
 
 	private ClaimedMessage claimAndLoad(UUID messageId) {
-		Instant now = clock.instant();
+		Instant now = now();
 		Duration lease = positiveOrDefault(properties.getLockLease(), Duration.ofMinutes(2));
 		Instant lockedUntil = now.plus(lease);
 		String claimToken = UUID.randomUUID().toString();
@@ -205,7 +206,7 @@ public class EmailOutboxWorker {
 	}
 
 	private void markSent(ClaimedMessage claimed) {
-		Instant now = clock.instant();
+		Instant now = now();
 		Integer updated = requiresNewTx.execute(status -> outboxRepository.markSentIfOwned(
 				claimed.id(),
 				EmailOutboxStatus.PROCESSING,
@@ -254,7 +255,7 @@ public class EmailOutboxWorker {
 	}
 
 	private void handleFailure(ClaimedMessage claimed, String errorCode, boolean permanent) {
-		Instant now = clock.instant();
+		Instant now = now();
 		int nextAttemptNumber = claimed.attemptCount() + 1;
 		boolean deadLetter = permanent || nextAttemptNumber >= claimed.maxAttempts();
 
@@ -332,7 +333,7 @@ public class EmailOutboxWorker {
 		if (!properties.isRetentionEnabled()) {
 			return 0;
 		}
-		Instant now = clock.instant();
+		Instant now = now();
 		Duration sentRetention = positiveOrDefault(properties.getSentRetention(), Duration.ofDays(30));
 		Duration deadLetterRetention = positiveOrDefault(properties.getDeadLetterRetention(), Duration.ofDays(90));
 
@@ -379,6 +380,10 @@ public class EmailOutboxWorker {
 			delayMillis *= 2;
 		}
 		return Duration.ofMillis(Math.min(delayMillis, maxMillis));
+	}
+
+	private Instant now() {
+		return clock.instant().truncatedTo(ChronoUnit.MICROS);
 	}
 
 	private static Duration positiveOrDefault(Duration value, Duration fallback) {

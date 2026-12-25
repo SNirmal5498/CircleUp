@@ -24,6 +24,29 @@ jobs:
   auth-service:
     name: Auth Service - Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      valkey:
+        image: valkey/valkey:8.1.3-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,11 +64,42 @@ jobs:
 
       - name: Run Maven tests
         working-directory: services/auth-service
-        run: mvn -B test
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=auth&sslmode=disable
+          SPRING_DATASOURCE_USERNAME: ci_test_user
+          SPRING_DATASOURCE_PASSWORD: ci_test_only_password
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+          CIRCLEUP_TEST_REDIS_EMBEDDED: 'false'
+          SPRING_DATA_REDIS_HOST: 127.0.0.1
+          SPRING_DATA_REDIS_PORT: '6379'
+        run: mvn -B verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: auth-service-jacoco-report
+          path: services/auth-service/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   user-service:
     name: User Service - Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -61,13 +115,48 @@ jobs:
       - name: Verify Maven
         run: mvn -version
 
+      - name: Prepare isolated test schema
+        env:
+          PGPASSWORD: ci_test_only_password
+        run: psql -h 127.0.0.1 -p 5432 -U ci_test_user -d circleup_ci_test -c "CREATE SCHEMA IF NOT EXISTS user_service;"
+
       - name: Run Maven tests
         working-directory: services/user-service
-        run: mvn -B test
+        env:
+          LOCAL_DB_HOST: 127.0.0.1
+          LOCAL_DB_PORT: '5432'
+          LOCAL_DB_NAME: circleup_ci_test
+          LOCAL_DB_USERNAME: ci_test_user
+          LOCAL_DB_PASSWORD: ci_test_only_password
+          CIRCLEUP_JWT_SECRET: ci-test-only-jwt-secret-key-minimum-32-bytes
+        run: mvn -B verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: user-service-jacoco-report
+          path: services/user-service/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   group-service:
     name: Group Service - Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -85,11 +174,48 @@ jobs:
 
       - name: Run Maven tests
         working-directory: services/group-service
-        run: mvn -B test
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=group_service&sslmode=disable
+          SPRING_DATASOURCE_USERNAME: ci_test_user
+          SPRING_DATASOURCE_PASSWORD: ci_test_only_password
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+        run: mvn -B verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: group-service-jacoco-report
+          path: services/group-service/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   expense-service:
     name: Expense Service - Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      valkey:
+        image: valkey/valkey:8.1.3-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -107,11 +233,42 @@ jobs:
 
       - name: Run Maven tests
         working-directory: services/expense-service
-        run: mvn -B test
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=expense_service&sslmode=disable
+          SPRING_DATASOURCE_USERNAME: ci_test_user
+          SPRING_DATASOURCE_PASSWORD: ci_test_only_password
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+          CIRCLEUP_TEST_REDIS_EMBEDDED: 'false'
+          SPRING_DATA_REDIS_HOST: 127.0.0.1
+          SPRING_DATA_REDIS_PORT: '6379'
+        run: mvn -B verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: expense-service-jacoco-report
+          path: services/expense-service/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   media-service:
     name: Media Service - Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -129,11 +286,38 @@ jobs:
 
       - name: Run Maven tests
         working-directory: services/media-service
-        run: mvn -B test
+        env:
+          # Use SPRING_APPLICATION_JSON so DatabaseConfigurationTest's StandardEnvironment
+          # assertions against application.properties defaults remain isolated from CI env vars.
+          SPRING_APPLICATION_JSON: '{"spring.datasource.url":"jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=media_service&sslmode=disable","spring.datasource.username":"ci_test_user","spring.datasource.password":"ci_test_only_password","spring.datasource.driver-class-name":"org.postgresql.Driver"}'
+        run: mvn -B verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: media-service-jacoco-report
+          path: services/media-service/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   call-service:
     name: Call Service - Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -151,11 +335,39 @@ jobs:
 
       - name: Run Maven tests
         working-directory: services/call-service
-        run: mvn -B test
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=call_service&sslmode=disable
+          SPRING_DATASOURCE_USERNAME: ci_test_user
+          SPRING_DATASOURCE_PASSWORD: ci_test_only_password
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+        run: mvn -B verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: call-service-jacoco-report
+          path: services/call-service/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   report-service:
     name: Report Service - Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -173,7 +385,21 @@ jobs:
 
       - name: Run Maven tests
         working-directory: services/report-service
-        run: mvn -B test
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=report_service&sslmode=disable
+          SPRING_DATASOURCE_USERNAME: ci_test_user
+          SPRING_DATASOURCE_PASSWORD: ci_test_only_password
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+        run: mvn -B verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: report-service-jacoco-report
+          path: services/report-service/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   # ==========================================================================
   # Layer 2: Frontend Applications (run after all 5 backend jobs succeed)
@@ -330,7 +556,57 @@ jobs:
           docker compose -f tests/e2e/compose.full.yml config --quiet
 
   # ==========================================================================
-  # Layer 4: Final Quality Gate (runs even if an earlier job fails)
+  # Layer 4: End-to-End Integration Suite (runs after compose validation)
+  # ==========================================================================
+
+  e2e-tests:
+    name: E2E Suite - 5-Service Stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs:
+      - docker-compose-validate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build required service images
+        run: |
+          docker build -t circleup-auth-service:1.0 services/auth-service
+          docker build -t circleup-user-service:1.0 services/user-service
+          docker build -t circleup-group-service:1.0 services/group-service
+          docker build -t circleup-expense-service:1.0 services/expense-service
+          docker build -t circleup-media-service:1.0 services/media-service
+          docker build -t circleup-gateway:1.0 gateway/nginx
+
+      - name: Run isolated 5-service E2E suite
+        env:
+          E2E_LOG_DIR: e2e-artifacts
+        run: |
+          mkdir -p e2e-artifacts
+          set -o pipefail
+          pwsh -NoProfile -File tests/e2e/run-full-e2e.ps1 2>&1 | tee e2e-artifacts/e2e-output.txt
+
+      - name: Upload E2E results and container logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-full-report-and-logs
+          path: e2e-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Clean up E2E containers and network
+        if: always()
+        env:
+          E2E_DB_PASSWORD: cleanup-placeholder
+          E2E_JWT_SECRET: cleanup-placeholder
+          E2E_OUTBOX_KEY: cleanup-placeholder
+          E2E_MINIO_KEY: cleanup-placeholder
+          E2E_MINIO_SECRET: cleanup-placeholder
+        run: docker compose -p circleup-e2e-full -f tests/e2e/compose.full.yml down -v --remove-orphans || true
+
+  # ==========================================================================
+  # Layer 5: Final Quality Gate (runs even if an earlier job fails)
   # ==========================================================================
 
   final-quality-gate:
@@ -348,6 +624,7 @@ jobs:
       - member-web
       - admin-portal
       - docker-compose-validate
+      - e2e-tests
     steps:
       - name: Verify every required CI job succeeded
         run: |
@@ -362,6 +639,7 @@ jobs:
           echo "Member Web - Lint, Test & Build:          ${{ needs.member-web.result }}"
           echo "Admin Portal - Lint, Test & Build:        ${{ needs.admin-portal.result }}"
           echo "Docker Compose - Configuration Validation: ${{ needs.docker-compose-validate.result }}"
+          echo "E2E Suite - 5-Service Stack:              ${{ needs.e2e-tests.result }}"
 
           if [ "${{ needs.auth-service.result }}" != "success" ] || \
              [ "${{ needs.user-service.result }}" != "success" ] || \
@@ -372,9 +650,10 @@ jobs:
              [ "${{ needs.report-service.result }}" != "success" ] || \
              [ "${{ needs.member-web.result }}" != "success" ] || \
              [ "${{ needs.admin-portal.result }}" != "success" ] || \
-             [ "${{ needs.docker-compose-validate.result }}" != "success" ]; then
+             [ "${{ needs.docker-compose-validate.result }}" != "success" ] || \
+             [ "${{ needs.e2e-tests.result }}" != "success" ]; then
             echo "ERROR: One or more required CI jobs failed, were cancelled, or were skipped."
             exit 1
           fi
 
-          echo "SUCCESS: All 10 required CI checks passed."
+          echo "SUCCESS: All 11 required CI checks passed."

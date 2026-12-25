@@ -260,6 +260,15 @@ try {
     Write-Output "=== SUMMARY: Passed=$script:Passed Failed=$script:Failed ==="
     if ($script:Failed -gt 0) { exit 1 }
 } finally {
+    if ($env:E2E_LOG_DIR) {
+        try {
+            New-Item -ItemType Directory -Force -Path $env:E2E_LOG_DIR | Out-Null
+            docker compose -p circleup-e2e-full -f $ComposeFile ps -a *> (Join-Path $env:E2E_LOG_DIR "compose-ps.txt")
+            docker compose -p circleup-e2e-full -f $ComposeFile logs --no-color *> (Join-Path $env:E2E_LOG_DIR "compose-logs.txt")
+        } catch {
+            Write-Output "WARN | Failed to collect E2E container logs: $($_.Exception.Message)"
+        }
+    }
     Write-Output "=== Cleaning up isolated 5-service stack (circleup-e2e-full) ==="
     docker compose -p circleup-e2e-full -f $ComposeFile down -v --remove-orphans | Out-Null
     Remove-Item Env:E2E_DB_PASSWORD -ErrorAction SilentlyContinue
