@@ -2,12 +2,10 @@ name: CircleUp CI
 
 on:
   pull_request:
-    branches:
-      - develop
-      - main
+    branches: [develop, main]
   push:
-    branches:
-      - develop
+    branches: [develop]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,185 +15,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ==========================================================================
-  # Layer 1: Backend Microservices (run in parallel)
-  # ==========================================================================
-
-  auth-service:
-    name: Auth Service - Build & Test
+  plan:
+    name: Discover services and images
     runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.matrices.outputs.backend }}
+      images: ${{ steps.matrices.outputs.images }}
+      external_images: ${{ steps.matrices.outputs.external_images }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - id: matrices
+        name: Read Maven projects and Compose build definitions
+        shell: bash
+        env:
+          CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret
+          E2E_DB_PASSWORD: ci-validation-placeholder
+          E2E_OUTBOX_KEY: ci-validation-placeholder
+          E2E_JWT_SECRET: ci-validation-placeholder
+          E2E_MINIO_KEY: ci-validation-placeholder
+          E2E_MINIO_SECRET: ci-validation-placeholder
+        run: |
+          docker compose -f tests/e2e/compose.e2e.yml config --format json > "$RUNNER_TEMP/e2e.json"
+          docker compose -f tests/e2e/compose.full.yml config --format json > "$RUNNER_TEMP/full.json"
+          docker compose --env-file .env.example --profile '*' config --format json \
+            | python3 .github/scripts/ci-matrices.py "$RUNNER_TEMP/e2e.json" "$RUNNER_TEMP/full.json" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+  backend:
+    name: ${{ matrix.name }} - Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.backend) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-          cache-dependency-path: services/auth-service/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
-
+          cache-dependency-path: ${{ matrix.directory }}/pom.xml
       - name: Run Maven tests
-        working-directory: services/auth-service
-        run: mvn -B test
-
-  user-service:
-    name: User Service - Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: services/user-service/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
-
-      - name: Run Maven tests
-        working-directory: services/user-service
-        run: mvn -B test
-
-  group-service:
-    name: Group Service - Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: services/group-service/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
-
-      - name: Run Maven tests
-        working-directory: services/group-service
-        run: mvn -B test
-
-  expense-service:
-    name: Expense Service - Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: services/expense-service/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
-
-      - name: Run Maven tests
-        working-directory: services/expense-service
-        run: mvn -B test
-
-  media-service:
-    name: Media Service - Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: services/media-service/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
-
-      - name: Run Maven tests
-        working-directory: services/media-service
-        run: mvn -B test
-
-  call-service:
-    name: Call Service - Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: services/call-service/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
-
-      - name: Run Maven tests
-        working-directory: services/call-service
-        run: mvn -B test
-
-  report-service:
-    name: Report Service - Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Java 21 (Temurin)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: services/report-service/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
-
-      - name: Run Maven tests
-        working-directory: services/report-service
-        run: mvn -B test
-
-  # ==========================================================================
-  # Layer 2: Frontend Applications (run after all 5 backend jobs succeed)
-  # ==========================================================================
+        working-directory: ${{ matrix.directory }}
+        run: mvn -B -ntp test
 
   member-web:
     name: Member Web - Lint, Test & Build
     runs-on: ubuntu-latest
-    needs:
-      - auth-service
-      - user-service
-      - group-service
-      - expense-service
-      - media-service
-      - call-service
-      - report-service
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js 24
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
           cache: npm
@@ -220,20 +99,14 @@ jobs:
   admin-portal:
     name: Admin Portal - Lint, Test & Build
     runs-on: ubuntu-latest
-    needs:
-      - auth-service
-      - user-service
-      - group-service
-      - expense-service
-      - media-service
-      - call-service
-      - report-service
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js 24
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
           cache: npm
@@ -255,19 +128,14 @@ jobs:
         working-directory: frontend/admin-portal
         run: npm run build
 
-  # ==========================================================================
-  # Layer 3: Infrastructure Validation (runs after frontend jobs succeed)
-  # ==========================================================================
-
   docker-compose-validate:
-    name: Docker Compose - Configuration Validation
+    name: Infrastructure - Contract and TLS Checks
     runs-on: ubuntu-latest
-    needs:
-      - member-web
-      - admin-portal
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Verify authoritative protobuf contract parity
         run: |
@@ -300,81 +168,222 @@ jobs:
 
       - name: Check for insecure TLS patterns in gRPC services
         run: |
-          if grep -rnE "InsecureTrustManager|NoopHostnameVerifier|TrustAll" \
-            services/auth-service/src/main \
-            services/user-service/src/main \
-            services/group-service/src/main \
-            services/expense-service/src/main \
-            services/media-service/src/main \
-            services/call-service/src/main \
-            services/report-service/src/main; then
+          if grep -rnE "InsecureTrustManager|NoopHostnameVerifier|TrustAll" services/*/src/main; then
             echo "ERROR: Insecure TLS configuration detected!"
             exit 1
           fi
           echo "OK: No insecure TLS bypass patterns found."
 
-      - name: Validate root docker-compose.yml with .env.example
+  docker-images:
+    name: Docker Image - ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Build and inspect the runtime image
+        shell: bash
         env:
+          COMPOSE_SERVICE: ${{ matrix.compose_service }}
+          BUILD_CONTEXT: ${{ matrix.context }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          IMAGE: ${{ matrix.image }}
           CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret
-        run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
-
-      - name: Validate E2E compose files
-        env:
-          E2E_DB_PASSWORD: ci-validation-placeholder
-          E2E_OUTBOX_KEY: ci-validation-placeholder
-          E2E_JWT_SECRET: ci-validation-placeholder
-          E2E_MINIO_KEY: ci-validation-placeholder
-          E2E_MINIO_SECRET: ci-validation-placeholder
         run: |
-          docker compose -f tests/e2e/compose.e2e.yml config --quiet
-          docker compose -f tests/e2e/compose.full.yml config --quiet
+          if [[ -n "$COMPOSE_SERVICE" ]]; then
+            docker compose --env-file .env.example --profile '*' build "$COMPOSE_SERVICE"
+          else
+            docker build --tag "$IMAGE" --file "$DOCKERFILE" "$BUILD_CONTEXT"
+          fi
+          docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$IMAGE"
+          if [[ -f "$BUILD_CONTEXT/pom.xml" ]]; then
+            docker run --rm --network none --entrypoint sh "$IMAGE" -ec '
+              test "$(id -u)" -ne 0
+              test -s /app/app.jar
+              java -version
+            '
+          elif [[ "$BUILD_CONTEXT" == gateway/nginx ]]; then
+            docker run --rm --network none "$IMAGE" nginx -t
+          fi
 
-  # ==========================================================================
-  # Layer 4: Final Quality Gate (runs even if an earlier job fails)
-  # ==========================================================================
+  external-images:
+    name: Registry Images - Availability
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: plan
+    steps:
+      - name: Verify third-party images resolve
+        shell: bash
+        env:
+          EXTERNAL_IMAGES: ${{ needs.plan.outputs.external_images }}
+        run: |
+          images=$(jq -r '.[]' <<< "$EXTERNAL_IMAGES")
+          while IFS= read -r image; do
+            [[ -n "$image" ]] || continue
+            docker manifest inspect "$image" > /dev/null
+            echo "Resolved $image"
+          done <<< "$images"
+
+  # 1. Vulnerability and configuration scanning
+
+  trivy-scan:
+    name: Trivy Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Java and Maven cache
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: 'services/**/pom.xml'
+
+      - name: Generate Maven dependency inventories
+        run: |
+          for pom in services/*/pom.xml; do
+            echo "Generating dependency inventory for $pom"
+            mvn -B -f "$pom" -DoutputFormat=json \
+              org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
+            test -s "${pom%/pom.xml}/target/bom.json"
+          done
+
+      - name: Run Trivy
+        run: |
+          docker run --rm \
+            -v "$PWD:/project:ro" \
+            --entrypoint /bin/sh \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            -c '
+              status=0
+              # Maven already resolved the Java dependency graph into each SBOM.
+              trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL \
+                --skip-files "**/pom.xml" --skip-dirs "**/target" \
+                --timeout 10m --exit-code 1 /project || status=1
+              for pom in /project/services/*/pom.xml; do
+                sbom="${pom%/pom.xml}/target/bom.json"
+                echo "Scanning $sbom"
+                trivy sbom --scanners vuln --severity HIGH,CRITICAL \
+                  --timeout 10m --exit-code 1 "$sbom" || status=1
+              done
+              exit "$status"
+            '
+
+
+  # 2. Secret detection
+  gitleaks-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks
+        run: |
+          docker run --rm \
+            -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo \
+            --gitleaks-ignore-path /repo/.gitleaksignore \
+            --redact=100 \
+            --exit-code 1
+
+  # 3. Static application security testing
+  semgrep-scan:
+    name: Semgrep SAST Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Run Semgrep
+        run: |
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
+            semgrep scan \
+            --error \
+            --config p/java \
+            --config p/typescript \
+            --config p/owasp-top-ten \
+            /src
+
+  # 4. Frontend dependency scanning
+  npm-audit:
+    name: npm Audit - ${{ matrix.app }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - member-web
+          - admin-portal
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+
+      - name: Audit dependencies
+        working-directory: frontend/${{ matrix.app }}
+        run: npm audit --audit-level=high
 
   final-quality-gate:
     name: CircleUp CI - Final Quality Gate
     runs-on: ubuntu-latest
-    if: always()
+    if: ${{ always() }}
     needs:
-      - auth-service
-      - user-service
-      - group-service
-      - expense-service
-      - media-service
-      - call-service
-      - report-service
+      - plan
+      - backend
       - member-web
       - admin-portal
       - docker-compose-validate
+      - docker-images
+      - external-images
+      - trivy-scan
+      - gitleaks-scan
+      - semgrep-scan
+      - npm-audit
     steps:
-      - name: Verify every required CI job succeeded
+      - name: Require every build, test, and scan to pass
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "=== CircleUp CI Quality Gate Summary ==="
-          echo "Auth Service - Build & Test:              ${{ needs.auth-service.result }}"
-          echo "User Service - Build & Test:              ${{ needs.user-service.result }}"
-          echo "Group Service - Build & Test:             ${{ needs.group-service.result }}"
-          echo "Expense Service - Build & Test:           ${{ needs.expense-service.result }}"
-          echo "Media Service - Build & Test:             ${{ needs.media-service.result }}"
-          echo "Call Service - Build & Test:              ${{ needs.call-service.result }}"
-          echo "Report Service - Build & Test:            ${{ needs.report-service.result }}"
-          echo "Member Web - Lint, Test & Build:          ${{ needs.member-web.result }}"
-          echo "Admin Portal - Lint, Test & Build:        ${{ needs.admin-portal.result }}"
-          echo "Docker Compose - Configuration Validation: ${{ needs.docker-compose-validate.result }}"
+          python3 - <<'PY'
+          import json
+          import os
 
-          if [ "${{ needs.auth-service.result }}" != "success" ] || \
-             [ "${{ needs.user-service.result }}" != "success" ] || \
-             [ "${{ needs.group-service.result }}" != "success" ] || \
-             [ "${{ needs.expense-service.result }}" != "success" ] || \
-             [ "${{ needs.media-service.result }}" != "success" ] || \
-             [ "${{ needs.call-service.result }}" != "success" ] || \
-             [ "${{ needs.report-service.result }}" != "success" ] || \
-             [ "${{ needs.member-web.result }}" != "success" ] || \
-             [ "${{ needs.admin-portal.result }}" != "success" ] || \
-             [ "${{ needs.docker-compose-validate.result }}" != "success" ]; then
-            echo "ERROR: One or more required CI jobs failed, were cancelled, or were skipped."
-            exit 1
-          fi
-
-          echo "SUCCESS: All 10 required CI checks passed."
+          jobs = json.loads(os.environ["JOB_RESULTS"])
+          for name, job in jobs.items():
+              print(f"{name}: {job['result']}")
+          if not jobs or any(job["result"] != "success" for job in jobs.values()):
+              raise SystemExit("One or more required checks did not succeed.")
+          PY
