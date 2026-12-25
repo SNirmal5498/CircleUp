@@ -4,6 +4,7 @@ import { LoginPage } from '../features/auth/pages/LoginPage';
 import { RegisterPage } from '../features/auth/pages/RegisterPage';
 import { ResetPasswordPage } from '../features/auth/pages/ResetPasswordPage';
 import { VerifyEmailPage } from '../features/auth/pages/VerifyEmailPage';
+import { EventsPage } from '../features/events';
 import { ExpensesPage } from '../features/expenses';
 import { GroupsPage } from '../features/groups/GroupsPage';
 import { InvitationsPage } from '../features/invitations/InvitationsPage';
@@ -152,6 +153,8 @@ export function AppRoutes() {
           <Route path="/groups" element={<GroupsRoute />} />
           <Route path="/groups/:groupId/expenses" element={<ExpensesPage />} />
           <Route path="/expenses" element={<ExpensesPage />} />
+          <Route path="/groups/:groupId/events" element={<EventsPage />} />
+          <Route path="/events" element={<EventsPage />} />
           <Route path="/invitations" element={<InvitationsRoute />} />
           <Route path="/profile" element={<ProfileRoute />} />
           <Route path="/media" element={<MediaAlbumsPage />} />

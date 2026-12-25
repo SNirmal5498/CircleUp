@@ -126,6 +126,7 @@ services:
       retries: 3
 
   minio:
+    profiles: ["minio"]
     image: cgr.dev/chainguard/minio:latest
     container_name: circleup-minio
     command: server /data --console-address ":9001"
@@ -172,6 +173,7 @@ services:
     depends_on:
       minio:
         condition: service_healthy
+        required: false
       valkey:
         condition: service_healthy
     environment:
@@ -194,6 +196,13 @@ services:
       VALKEY_USERNAME: ${VALKEY_USERNAME:-}
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
       VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Storage provider selector: minio (local default) | s3 (AWS S3)
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-minio}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      S3_PRESIGNED_URL_EXPIRY: ${S3_PRESIGNED_URL_EXPIRY:-15m}
+      S3_DOWNLOAD_URL_EXPIRY: ${S3_DOWNLOAD_URL_EXPIRY:-15m}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
       # MinIO object storage (internal endpoint for server ops, public for presigned browser URLs)
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9000}
@@ -578,6 +587,60 @@ services:
       start_period: 45s
       retries: 3
 
+  event-service:
+    build:
+      context: ./services/event-service
+      dockerfile: Dockerfile
+    image: circleup-event-service:1.0
+    container_name: circleup-event
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+      group-service:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${EVENT_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'event_service' schema
+      EVENT_DB_URL: ${EVENT_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=event_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      EVENT_DB_USERNAME: ${EVENT_DB_USERNAME:-${EXPENSE_DB_USERNAME}}
+      EVENT_DB_PASSWORD: ${EVENT_DB_PASSWORD:-${EXPENSE_DB_PASSWORD}}
+      # Keep Flyway disabled at runtime once event_service schema migration is verified
+      SPRING_FLYWAY_ENABLED: ${EVENT_FLYWAY_ENABLED:-false}
+      EVENT_FLYWAY_CREATE_SCHEMAS: ${EVENT_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Map CircleUp Valkey ACL env vars to Event Service's current REDIS_* properties
+      REDIS_HOST: ${VALKEY_HOST:-valkey}
+      REDIS_PORT: ${VALKEY_PORT:-6379}
+      REDIS_USERNAME: ${VALKEY_USERNAME:-}
+      REDIS_PASSWORD: ${VALKEY_PASSWORD:-}
+      REDIS_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Group Service REST membership validation on internal Docker network
+      GROUP_SERVICE_URL: ${EVENT_GROUP_SERVICE_URL:-http://circleup-group:8083}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
   gateway:
     build:
       context: ./gateway/nginx
@@ -606,6 +669,7 @@ services:
       EXPENSE_UPSTREAM_HOST: ${EXPENSE_UPSTREAM_HOST:-circleup-expense}
       CALL_UPSTREAM_HOST: ${CALL_UPSTREAM_HOST:-circleup-call}
       REPORT_UPSTREAM_HOST: ${REPORT_UPSTREAM_HOST:-circleup-report}
+      EVENT_UPSTREAM_HOST: ${EVENT_UPSTREAM_HOST:-circleup-event}
     networks:
       - circleup-net
     healthcheck:

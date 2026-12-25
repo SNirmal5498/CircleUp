@@ -60,6 +60,9 @@ function getPageTitle(pathname: string): string {
   if (pathname === '/expenses' || /^\/groups\/[^/]+\/expenses\/?$/.test(pathname)) {
     return 'Expenses';
   }
+  if (pathname === '/events' || /^\/groups\/[^/]+\/events\/?$/.test(pathname)) {
+    return 'Events';
+  }
   switch (pathname) {
     case '/':
     case '/dashboard':

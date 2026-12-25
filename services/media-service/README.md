@@ -289,3 +289,35 @@ npm run lint
 2. **JWT Token-Version Revocation (Agent 1):** Media Service does not yet read Redis `circleup:auth:tv:<userId>` keys; pending Agent 1 confirmation on cache-miss/outage policy.
 3. **Video Uploads:** Disabled until team MIME/size limits are approved.
 4. **Row Lock During `completeUpload`:** `findByIdForUpdate` holds a `PESSIMISTIC_WRITE` row lock during MinIO `statObject` (documented for future optimization).
+
+---
+
+## 15. Storage Provider Selection: Local MinIO vs Production Amazon S3
+
+`MediaStorageClient` supports two mutually exclusive storage backends selected via `STORAGE_PROVIDER` (`circleup.storage.provider`, validated at startup by `StorageProviderValidator`):
+
+| `STORAGE_PROVIDER` | Active Beans | Intended Environment |
+| :--- | :--- | :--- |
+| *(unset)* or `minio` | `MinioMediaStorageClient`, `MinioClientProvider` | Local development (default) |
+| `s3` | `S3MediaStorageClient`, `S3Client`, `S3Presigner` | Cloud / production (AWS S3) |
+| Any other value | Fails startup (`IllegalStateException`) | Prevent misconfiguration |
+
+### Local MinIO Configuration (Default)
+Leave `STORAGE_PROVIDER` unset or set `STORAGE_PROVIDER=minio`, with `MINIO_ENDPOINT`, `MINIO_PUBLIC_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, and `MINIO_REGION`.
+
+### Production Amazon S3 Configuration
+Set:
+```env
+STORAGE_PROVIDER=s3
+S3_BUCKET=<private-s3-bucket-name>
+AWS_REGION=us-east-1
+S3_PRESIGNED_URL_EXPIRY=15m
+S3_DOWNLOAD_URL_EXPIRY=15m
+# Optional: custom endpoint for LocalStack/S3-compatible tests only (leave blank for AWS S3)
+S3_ENDPOINT=
+```
+
+- **IAM Role Authentication:** `S3ClientConfig` uses AWS SDK v2 `DefaultCredentialsProvider` with no hardcoded keys. In production (ECS/EKS/EC2), attach a least-privilege IAM role granting `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` (on bucket objects, where `HeadObject` requests are authorized through `s3:GetObject`), and `s3:ListBucket` (on the bucket, so missing objects return `404` instead of `403`).
+- **Presigned URL Workflow:** The S3 bucket stays private (Block Public Access enabled). Media Service issues short-lived presigned `PUT` (including `Content-Type`) and `GET` URLs directly to the browser without sending JWTs or cookies to S3.
+- **Running Tests Without AWS Credentials:** `.\mvnw.cmd test` runs completely offline using mocked `S3Client`, `S3Presigner`, and `MinioClient` beans — no AWS credentials or live bucket are required.
+- **Switching Back to MinIO:** Set `STORAGE_PROVIDER=minio` (or remove `STORAGE_PROVIDER`) and restart `media-service`. No API or database schema changes are needed.
