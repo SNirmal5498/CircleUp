@@ -1,8 +1,6 @@
 package com.circleup.event.security;
 
 import com.circleup.event.config.JwtProperties;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,11 +13,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -71,17 +66,15 @@ class SecurityRevocationOutageTest {
 
 	private String issueJwt(UUID userId, long version) {
 		Instant now = Instant.now();
-		SecretKey key = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
-		return Jwts.builder()
-				.id(UUID.randomUUID().toString())
-				.issuer(jwtProperties.getIssuer())
-				.subject(userId.toString())
-				.claim("tokenType", "ACCESS")
-				.claim("roles", List.of("ROLE_USER"))
-				.claim("ver", version)
-				.issuedAt(Date.from(now))
-				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))
-				.signWith(key, Jwts.SIG.HS256)
-				.compact();
+		return TestJwtHelper.buildToken(
+				jwtProperties.getSecret(),
+				jwtProperties.getIssuer(),
+				userId.toString(),
+				"ACCESS",
+				List.of("ROLE_USER"),
+				version,
+				now,
+				now.plus(Duration.ofMinutes(15))
+		);
 	}
 }

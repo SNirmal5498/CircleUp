@@ -3,8 +3,7 @@ package com.circleup.event.api;
 import com.circleup.event.client.GroupMembershipClient;
 import com.circleup.event.client.GroupMembershipUnavailableException;
 import com.circleup.event.config.JwtProperties;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
+import com.circleup.event.security.TestJwtHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,12 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -232,17 +228,15 @@ class EventControllerTest {
 	private String issueJwt(UUID userId, long version) {
 		redisTemplate.opsForValue().set("circleup:auth:tv:" + userId, String.valueOf(version));
 		Instant now = Instant.now();
-		SecretKey key = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
-		return Jwts.builder()
-				.id(UUID.randomUUID().toString())
-				.issuer(jwtProperties.getIssuer())
-				.subject(userId.toString())
-				.claim("tokenType", "ACCESS")
-				.claim("roles", List.of("ROLE_USER"))
-				.claim("ver", version)
-				.issuedAt(Date.from(now))
-				.expiration(Date.from(now.plus(Duration.ofMinutes(15))))
-				.signWith(key, Jwts.SIG.HS256)
-				.compact();
+		return TestJwtHelper.buildToken(
+				jwtProperties.getSecret(),
+				jwtProperties.getIssuer(),
+				userId.toString(),
+				"ACCESS",
+				List.of("ROLE_USER"),
+				version,
+				now,
+				now.plus(Duration.ofMinutes(15))
+		);
 	}
 }

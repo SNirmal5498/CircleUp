@@ -1,7 +1,6 @@
 package com.circleup.event.config;
 
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
+import com.circleup.event.security.TestJwtHelper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,11 +18,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -112,7 +108,7 @@ class SecurityConfigTest {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.error").value("INVALID_TOKEN"));
 
-		String expired = generateTestToken(
+		String expired = TestJwtHelper.buildToken(
 				jwtProperties.getSecret(), jwtProperties.getIssuer(), USER_UUID, "ACCESS",
 				List.of("ROLE_USER"), 1L, Instant.now().minus(Duration.ofMinutes(20)),
 				Instant.now().minus(Duration.ofMinutes(5))
@@ -122,7 +118,7 @@ class SecurityConfigTest {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.error").value("TOKEN_EXPIRED"));
 
-		String missingVer = generateTestToken(
+		String missingVer = TestJwtHelper.buildToken(
 				jwtProperties.getSecret(), jwtProperties.getIssuer(), USER_UUID, "ACCESS",
 				List.of("ROLE_USER"), null, Instant.now(), Instant.now().plus(Duration.ofMinutes(15))
 		);
@@ -130,11 +126,21 @@ class SecurityConfigTest {
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + missingVer))
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.error").value("INVALID_TOKEN"));
+
+		String notYetValid = TestJwtHelper.buildToken(
+				jwtProperties.getSecret(), jwtProperties.getIssuer(), USER_UUID, "ACCESS",
+				List.of("ROLE_USER"), 1L, Instant.now(), Instant.now().plus(Duration.ofMinutes(5)),
+				Instant.now().plus(Duration.ofMinutes(15)), com.nimbusds.jose.JWSAlgorithm.HS256
+		);
+		mockMvc.perform(get("/api/events/test-protected")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer " + notYetValid))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.error").value("INVALID_TOKEN"));
 	}
 
 	@Test
 	void revokedMissingOrDisabledRedisTokenVersionReturns401TokenRevoked() throws Exception {
-		String tokenV2 = generateTestToken(
+		String tokenV2 = TestJwtHelper.buildToken(
 				jwtProperties.getSecret(), jwtProperties.getIssuer(), USER_UUID, "ACCESS",
 				List.of("ROLE_USER"), 2L, Instant.now(), Instant.now().plus(Duration.ofMinutes(15))
 		);
@@ -161,7 +167,7 @@ class SecurityConfigTest {
 	void validJwtWithMatchingRedisVersionAuthenticatesAndEnforcesRoles() throws Exception {
 		redisTemplate.opsForValue().set("circleup:auth:tv:" + USER_UUID, "2");
 
-		String userToken = generateTestToken(
+		String userToken = TestJwtHelper.buildToken(
 				jwtProperties.getSecret(), jwtProperties.getIssuer(), USER_UUID, "ACCESS",
 				List.of("ROLE_USER"), 2L, Instant.now(), Instant.now().plus(Duration.ofMinutes(15))
 		);
@@ -177,7 +183,7 @@ class SecurityConfigTest {
 				.andExpect(jsonPath("$.status").value(403))
 				.andExpect(jsonPath("$.error").value("Forbidden"));
 
-		String adminToken = generateTestToken(
+		String adminToken = TestJwtHelper.buildToken(
 				jwtProperties.getSecret(), jwtProperties.getIssuer(), USER_UUID, "ACCESS",
 				List.of("ROLE_ADMIN"), 2L, Instant.now(), Instant.now().plus(Duration.ofMinutes(15))
 		);
@@ -185,31 +191,5 @@ class SecurityConfigTest {
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("admin-ok"));
-	}
-
-	private String generateTestToken(
-			String secret,
-			String issuer,
-			String subject,
-			String tokenType,
-			List<String> roles,
-			Long tokenVersion,
-			Instant issuedAt,
-			Instant expiresAt
-	) {
-		SecretKey key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-		var builder = Jwts.builder()
-				.id(UUID.randomUUID().toString())
-				.issuer(issuer)
-				.subject(subject)
-				.claim("tokenType", tokenType)
-				.claim("roles", roles)
-				.issuedAt(Date.from(issuedAt))
-				.expiration(Date.from(expiresAt))
-				.signWith(key, Jwts.SIG.HS256);
-		if (tokenVersion != null) {
-			builder.claim("ver", tokenVersion);
-		}
-		return builder.compact();
 	}
 }

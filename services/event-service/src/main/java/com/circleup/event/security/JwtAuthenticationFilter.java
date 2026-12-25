@@ -1,8 +1,6 @@
 package com.circleup.event.security;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
+import com.nimbusds.jwt.JWTClaimsSet;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -86,7 +84,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         try {
-            Claims claims =
+            JWTClaimsSet claims =
                     jwtValidationService.parseAndValidateToken(token);
 
             UUID userId = jwtValidationService.extractUserId(claims);
@@ -157,15 +155,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         .setAuthentication(authentication);
             }
 
-        } catch (ExpiredJwtException ex) {
+        } catch (JwtValidationException ex) {
             SecurityContextHolder.clearContext();
+            boolean expired = ex.getReason() == JwtValidationException.Reason.TOKEN_EXPIRED;
             request.setAttribute(
                     AUTH_ERROR_CODE_ATTRIBUTE,
-                    ERROR_CODE_TOKEN_EXPIRED
+                    expired ? ERROR_CODE_TOKEN_EXPIRED : ERROR_CODE_INVALID_TOKEN
             );
-            log.debug("Rejected expired JWT token");
+            log.debug(
+                    "Rejected invalid JWT token ({}: {})",
+                    ex.getReason(),
+                    ex.getMessage()
+            );
 
-        } catch (JwtException | IllegalArgumentException ex) {
+        } catch (IllegalArgumentException ex) {
             SecurityContextHolder.clearContext();
             request.setAttribute(
                     AUTH_ERROR_CODE_ATTRIBUTE,
