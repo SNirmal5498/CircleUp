@@ -33,6 +33,7 @@ export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
   { label: 'Invitations', to: '/invitations', icon: 'invitations' },
   { label: 'Media', to: '/media', icon: 'media' },
   { label: 'Expenses', to: '/expenses', icon: 'expenses' },
+  { label: 'Events', to: '/events', icon: 'events' },
   { label: 'Calls', to: '/calls', icon: 'calls' },
   { label: 'Reports', to: '/reports', icon: 'reports' },
   { label: 'Profile', to: '/profile', icon: 'profile' },
@@ -50,7 +51,6 @@ export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [
   {
     section: 'Coming soon',
     items: [
-      { label: 'Events', icon: 'events' },
       { label: 'Location', icon: 'location' },
       { label: 'Notifications', icon: 'notifications' },
     ],
