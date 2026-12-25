@@ -37,4 +37,14 @@ public class GroupServiceEventAccessPolicy implements EventAccessPolicy {
                             + " is not a member of group " + groupId);
         }
     }
+
+    @Override
+    public void assertCanManageEvent(UUID actorUserId, UUID groupId, UUID createdByUserId) {
+        assertCanAccessGroup(actorUserId, groupId);
+        if (!actorUserId.equals(createdByUserId)
+                && !groupMembershipClient.isGroupOwner(groupId, actorUserId)) {
+            throw new EventAccessDeniedException(
+                    "Only the event creator or group owner can modify or cancel this event.");
+        }
+    }
 }

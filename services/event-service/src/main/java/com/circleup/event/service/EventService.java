@@ -6,7 +6,9 @@ import com.circleup.event.api.dto.EventSummaryResponse;
 import com.circleup.event.api.dto.UpdateEventRequest;
 import com.circleup.event.domain.Event;
 import com.circleup.event.domain.EventStatus;
+import com.circleup.event.domain.RsvpStatus;
 import com.circleup.event.repository.EventRepository;
+import com.circleup.event.repository.EventRsvpRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,13 +22,16 @@ import java.util.UUID;
 public class EventService {
 
     private final EventRepository eventRepository;
+    private final EventRsvpRepository eventRsvpRepository;
     private final EventAccessPolicy eventAccessPolicy;
 
     public EventService(
             EventRepository eventRepository,
+            EventRsvpRepository eventRsvpRepository,
             EventAccessPolicy eventAccessPolicy
     ) {
         this.eventRepository = eventRepository;
+        this.eventRsvpRepository = eventRsvpRepository;
         this.eventAccessPolicy = eventAccessPolicy;
     }
 
@@ -99,11 +104,13 @@ public class EventService {
             UUID eventId,
             UpdateEventRequest request
     ) {
-        Event event = findEvent(eventId);
+        Event event = eventRepository.findByIdForUpdate(eventId)
+                .orElseThrow(() -> new EventNotFoundException("Event not found: " + eventId));
 
-        eventAccessPolicy.assertCanAccessGroup(
+        eventAccessPolicy.assertCanManageEvent(
                 actorUserId,
-                event.getGroupId()
+                event.getGroupId(),
+                event.getCreatedByUserId()
         );
 
         if (event.getStatus() == EventStatus.CANCELLED) {
@@ -117,6 +124,16 @@ public class EventService {
                 request.endTime(),
                 request.rsvpDeadline()
         );
+
+        if (request.maxAttendees() != null) {
+            long goingCount = eventRsvpRepository.countByEventIdAndStatus(eventId, RsvpStatus.GOING);
+            if (request.maxAttendees() < goingCount) {
+                throw new EventConflictException(
+                        "Maximum attendees (" + request.maxAttendees()
+                                + ") cannot be less than current confirmed GOING RSVPs (" + goingCount + ")."
+                );
+            }
+        }
 
         event.updateDetails(
                 request.title().trim(),
@@ -139,9 +156,10 @@ public class EventService {
     ) {
         Event event = findEvent(eventId);
 
-        eventAccessPolicy.assertCanAccessGroup(
+        eventAccessPolicy.assertCanManageEvent(
                 actorUserId,
-                event.getGroupId()
+                event.getGroupId(),
+                event.getCreatedByUserId()
         );
 
         if (event.getStatus() == EventStatus.CANCELLED) {

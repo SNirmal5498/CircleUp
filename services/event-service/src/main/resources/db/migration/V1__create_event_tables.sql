@@ -1,6 +1,5 @@
 
--- Create Event Service schema
-CREATE SCHEMA IF NOT EXISTS event_service;
+
 
 -- Events table
 CREATE TABLE event_service.events (

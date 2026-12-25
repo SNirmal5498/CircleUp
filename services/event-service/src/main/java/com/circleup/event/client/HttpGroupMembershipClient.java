@@ -54,6 +54,37 @@ public class HttpGroupMembershipClient implements GroupMembershipClient {
         Objects.requireNonNull(groupId, "Group ID must not be null");
         Objects.requireNonNull(userId, "User ID must not be null");
 
+        GroupResponsePayload group = fetchGroupPayload(groupId, userId);
+        if (group == null) {
+            return false;
+        }
+
+        return group.members().stream()
+                .filter(Objects::nonNull)
+                .map(GroupMemberPayload::userId)
+                .filter(id -> id != null && !id.isBlank())
+                .anyMatch(memberId -> matchesUserId(memberId, userId));
+    }
+
+    @Override
+    public boolean isGroupOwner(UUID groupId, UUID userId) {
+        Objects.requireNonNull(groupId, "Group ID must not be null");
+        Objects.requireNonNull(userId, "User ID must not be null");
+
+        GroupResponsePayload group = fetchGroupPayload(groupId, userId);
+        if (group == null) {
+            return false;
+        }
+
+        return group.members().stream()
+                .filter(Objects::nonNull)
+                .filter(member -> member.userId() != null && matchesUserId(member.userId(), userId))
+                .anyMatch(member -> "OWNER".equalsIgnoreCase(
+                        member.role() == null ? "" : member.role().trim()
+                ));
+    }
+
+    private GroupResponsePayload fetchGroupPayload(UUID groupId, UUID userId) {
         HttpServletRequest currentRequest = currentHttpRequest();
 
         String authorization = currentRequest != null
@@ -86,17 +117,19 @@ public class HttpGroupMembershipClient implements GroupMembershipClient {
                                 + groupId);
             }
 
-            return group.members().stream()
-                    .filter(Objects::nonNull)
-                    .map(GroupMemberPayload::userId)
-                    .filter(id -> id != null && !id.isBlank())
-                    .anyMatch(memberId -> matchesUserId(memberId, userId));
+            return group;
+
+                } catch (HttpClientErrorException.Forbidden ex) {
+            log.debug(
+                    "User {} is not allowed to access group {}",
+                    userId, groupId);
+            return null;
 
         } catch (HttpClientErrorException.NotFound ex) {
             log.debug(
                     "Group {} not found while checking membership for user {}",
                     groupId, userId);
-            return false;
+            return null;
 
         } catch (RestClientResponseException ex) {
             log.warn(

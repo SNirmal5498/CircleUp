@@ -39,7 +39,8 @@ public class EventRsvpService {
             UUID eventId,
             RsvpRequest request
     ) {
-        Event event = findEvent(eventId);
+        Event event = eventRepository.findByIdForUpdate(eventId)
+                .orElseThrow(() -> new EventNotFoundException("Event not found: " + eventId));
 
         eventAccessPolicy.assertCanAccessGroup(
                 actorUserId,
