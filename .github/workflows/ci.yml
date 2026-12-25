@@ -175,6 +175,31 @@ jobs:
         working-directory: services/report-service
         run: mvn -B test
 
+  notification-service:
+    name: Notification Service - Build, Test & Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: services/notification-service/pom.xml
+
+      - name: Verify Maven
+        run: mvn -version
+
+      - name: Run Maven tests
+        working-directory: services/notification-service
+        run: mvn -B test
+
+      - name: Validate Docker image build
+        run: docker build -t circleup-notification-service:ci -f services/notification-service/Dockerfile services/notification-service
+
   # ==========================================================================
   # Layer 2: Frontend Applications (run after all 5 backend jobs succeed)
   # ==========================================================================
@@ -190,6 +215,7 @@ jobs:
       - media-service
       - call-service
       - report-service
+      - notification-service
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -228,6 +254,7 @@ jobs:
       - media-service
       - call-service
       - report-service
+      - notification-service
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -307,7 +334,8 @@ jobs:
             services/expense-service/src/main \
             services/media-service/src/main \
             services/call-service/src/main \
-            services/report-service/src/main; then
+            services/report-service/src/main \
+            services/notification-service/src/main; then
             echo "ERROR: Insecure TLS configuration detected!"
             exit 1
           fi
@@ -345,6 +373,7 @@ jobs:
       - media-service
       - call-service
       - report-service
+      - notification-service
       - member-web
       - admin-portal
       - docker-compose-validate
@@ -359,6 +388,7 @@ jobs:
           echo "Media Service - Build & Test:             ${{ needs.media-service.result }}"
           echo "Call Service - Build & Test:              ${{ needs.call-service.result }}"
           echo "Report Service - Build & Test:            ${{ needs.report-service.result }}"
+          echo "Notification Service - Build & Test:      ${{ needs.notification-service.result }}"
           echo "Member Web - Lint, Test & Build:          ${{ needs.member-web.result }}"
           echo "Admin Portal - Lint, Test & Build:        ${{ needs.admin-portal.result }}"
           echo "Docker Compose - Configuration Validation: ${{ needs.docker-compose-validate.result }}"
@@ -370,6 +400,7 @@ jobs:
              [ "${{ needs.media-service.result }}" != "success" ] || \
              [ "${{ needs.call-service.result }}" != "success" ] || \
              [ "${{ needs.report-service.result }}" != "success" ] || \
+             [ "${{ needs.notification-service.result }}" != "success" ] || \
              [ "${{ needs.member-web.result }}" != "success" ] || \
              [ "${{ needs.admin-portal.result }}" != "success" ] || \
              [ "${{ needs.docker-compose-validate.result }}" != "success" ]; then
@@ -377,4 +408,4 @@ jobs:
             exit 1
           fi
 
-          echo "SUCCESS: All 10 required CI checks passed."
+          echo "SUCCESS: All 11 required CI checks passed."

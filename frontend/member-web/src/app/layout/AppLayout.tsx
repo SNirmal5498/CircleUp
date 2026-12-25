@@ -75,6 +75,8 @@ function getPageTitle(pathname: string): string {
       return 'Media Albums';
     case '/calls':
       return 'Calls';
+    case '/notifications':
+      return 'Notifications';
     case '/reports':
       return 'Reports';
     case '/unauthorized':

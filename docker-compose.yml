@@ -578,6 +578,56 @@ services:
       start_period: 45s
       retries: 3
 
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+    image: circleup-notification-service:1.0
+    container_name: circleup-notification
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${NOTIFICATION_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'notification_service' schema
+      NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=notification_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      NOTIFICATION_DB_USERNAME: ${NOTIFICATION_DB_USERNAME:-${MEDIA_DB_USERNAME}}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      # Runtime-only isolation: Flyway V1 is already applied to notification_service
+      SPRING_FLYWAY_ENABLED: ${NOTIFICATION_FLYWAY_ENABLED:-false}
+      NOTIFICATION_FLYWAY_CREATE_SCHEMAS: ${NOTIFICATION_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8092/actuator/health | grep -q UP"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
   gateway:
     build:
       context: ./gateway/nginx
@@ -606,6 +656,7 @@ services:
       EXPENSE_UPSTREAM_HOST: ${EXPENSE_UPSTREAM_HOST:-circleup-expense}
       CALL_UPSTREAM_HOST: ${CALL_UPSTREAM_HOST:-circleup-call}
       REPORT_UPSTREAM_HOST: ${REPORT_UPSTREAM_HOST:-circleup-report}
+      NOTIFICATION_UPSTREAM_HOST: ${NOTIFICATION_UPSTREAM_HOST:-circleup-notification}
     networks:
       - circleup-net
     healthcheck:

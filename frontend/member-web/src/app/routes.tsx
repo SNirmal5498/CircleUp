@@ -10,6 +10,7 @@ import { InvitationsPage } from '../features/invitations/InvitationsPage';
 import { AlbumDetailPage } from '../features/media/pages/AlbumDetailPage';
 import { MediaAlbumsPage } from '../features/media/pages/MediaAlbumsPage';
 import { CallsPage } from '../features/calls/pages/CallsPage';
+import { NotificationsPage } from '../features/notifications/pages/NotificationsPage';
 import { ReportsPage } from '../features/reports/pages/ReportsPage';
 import { ProfilePage } from '../features/profile/ProfilePage';
 import {
@@ -157,6 +158,7 @@ export function AppRoutes() {
           <Route path="/media" element={<MediaAlbumsPage />} />
           <Route path="/media/albums/:albumId" element={<AlbumDetailPage />} />
           <Route path="/calls" element={<CallsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/reports" element={<ReportsPage />} />
         </Route>
 
