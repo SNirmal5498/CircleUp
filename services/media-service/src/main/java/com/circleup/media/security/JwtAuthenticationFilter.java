@@ -1,8 +1,7 @@
 package com.circleup.media.security;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -75,7 +74,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 		}
 
 		try {
-			Claims claims = jwtValidationService.parseAndValidateToken(token);
+			Jwt claims = jwtValidationService.parseAndValidateToken(token);
 			UUID userId = jwtValidationService.extractUserId(claims);
 			Long tokenVersion = JwtValidationService.extractTokenVersion(claims);
 			if (tokenVersion == null) {
@@ -110,7 +109,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 				authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 				SecurityContextHolder.getContext().setAuthentication(authentication);
 			}
-		} catch (ExpiredJwtException ex) {
+		} catch (JwtValidationService.ExpiredTokenException ex) {
 			SecurityContextHolder.clearContext();
 			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_EXPIRED);
 		} catch (JwtException | IllegalArgumentException ex) {

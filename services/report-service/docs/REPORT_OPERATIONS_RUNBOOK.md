@@ -9,7 +9,8 @@
   - `GET http://localhost:8090/actuator/health` (overall)
   - `GET http://localhost:8090/actuator/health/liveness`
   - `GET http://localhost:8090/actuator/health/readiness`
-- **Metrics Endpoint (internal & authenticated):**
+- **Metrics Endpoint (opt-in, internal and authenticated):**
+  - Enable it only for deployments that collect these metrics by setting Spring Boot's `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` environment variable to `health,metrics`. The default exposes only health.
   - `GET http://localhost:8090/actuator/metrics`
   - Custom bounded counters:
     - `circleup.report.rate_limit.checks{outcome=allowed|rejected|unavailable|disabled}`

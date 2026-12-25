@@ -28,6 +28,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import com.circleup.group_service.config.JwtProperties;
 
 import io.jsonwebtoken.Jwts;
+import org.springframework.security.oauth2.jwt.Jwt;
 import io.jsonwebtoken.security.Keys;
 import jakarta.servlet.FilterChain;
 import tools.jackson.databind.ObjectMapper;
@@ -79,13 +80,13 @@ class JwtValidationAndRevocationTest {
 
     @Test
     void extractTokenVersionAcceptsOnlyNonNegativeIntegralNumbers() {
-        io.jsonwebtoken.Claims zeroInt = Jwts.claims().add("ver", 0).build();
-        io.jsonwebtoken.Claims validLong = Jwts.claims().add("ver", 42L).build();
-        io.jsonwebtoken.Claims negativeInt = Jwts.claims().add("ver", -1).build();
-        io.jsonwebtoken.Claims decimalHalf = Jwts.claims().add("ver", 1.5).build();
-        io.jsonwebtoken.Claims decimalWhole = Jwts.claims().add("ver", 1.0).build();
-        io.jsonwebtoken.Claims missing = Jwts.claims().build();
-        io.jsonwebtoken.Claims stringVal = Jwts.claims().add("ver", "2").build();
+        Jwt zeroInt = Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 0).build();
+        Jwt validLong = Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 42L).build();
+        Jwt negativeInt = Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", -1).build();
+        Jwt decimalHalf = Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 1.5).build();
+        Jwt decimalWhole = Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", 1.0).build();
+        Jwt missing = Jwt.withTokenValue("fixture").header("alg", "HS256").subject("test").build();
+        Jwt stringVal = Jwt.withTokenValue("fixture").header("alg", "HS256").claim("ver", "2").build();
 
         assertThat(JwtValidationService.extractTokenVersion(zeroInt)).isEqualTo(0L);
         assertThat(JwtValidationService.extractTokenVersion(validLong)).isEqualTo(42L);

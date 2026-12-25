@@ -166,6 +166,8 @@ class ExpenseBalanceSettlementControllerTest {
 
 		String settlementId = objectMapper.readTree(settlementResult.getResponse().getContentAsString())
 				.get("id").asString();
+		header().string(HttpHeaders.LOCATION, "/api/expenses/settlements/" + settlementId)
+				.match(settlementResult);
 
 		// Retrieve settlement by ID and group/user history
 		mockMvc.perform(get("/api/expenses/settlements/{settlementId}", settlementId)
