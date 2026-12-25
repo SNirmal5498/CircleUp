@@ -1,20 +1,23 @@
 package com.circleup.expense.security;
 
 import com.circleup.expense.config.JwtProperties;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -32,7 +35,7 @@ public class JwtValidationService {
 	public static final String TOKEN_TYPE_ACCESS = "ACCESS";
 
 	private final JwtProperties jwtProperties;
-	private final SecretKey verificationKey;
+	private final JwtDecoder decoder;
 	private final Clock clock;
 
 	@Autowired
@@ -47,28 +50,28 @@ public class JwtValidationService {
 		this.jwtProperties = Objects.requireNonNull(jwtProperties, "jwtProperties must not be null");
 		this.clock = Objects.requireNonNull(clock, "clock must not be null");
 		this.jwtProperties.validate();
-		this.verificationKey = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
+		SecretKey key = new SecretKeySpec(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+		NimbusJwtDecoder nimbusDecoder = NimbusJwtDecoder.withSecretKey(key)
+				.macAlgorithm(MacAlgorithm.HS256)
+				.build();
+		nimbusDecoder.setJwtValidator(this::validateClaims);
+		this.decoder = nimbusDecoder;
 	}
 
 	/**
 	 * Validates HS256 signature, expiration, issuer, tokenType == "ACCESS", and non-blank subject.
 	 */
-	public Claims parseAndValidateToken(String token) {
+	public Jwt parseAndValidateToken(String token) {
 		if (token == null || token.isBlank()) {
 			throw new IllegalArgumentException("JWT token must not be blank.");
 		}
-		Claims claims = buildParser().parseSignedClaims(token).getPayload();
-		String subject = claims.getSubject();
-		if (subject == null || subject.isBlank()) {
-			throw new IllegalArgumentException("JWT subject (sub) must not be blank.");
-		}
-		return claims;
+		return decoder.decode(token);
 	}
 
 	/**
 	 * Extracts the non-blank subject claim from validated JWT claims.
 	 */
-	public String extractSubject(Claims claims) {
+	public String extractSubject(Jwt claims) {
 		Objects.requireNonNull(claims, "claims must not be null");
 		String subject = claims.getSubject();
 		if (subject == null || subject.isBlank()) {
@@ -80,7 +83,7 @@ public class JwtValidationService {
 	/**
 	 * Parses and returns the authenticated user's UUID from the subject claim.
 	 */
-	public UUID extractUserId(Claims claims) {
+	public UUID extractUserId(Jwt claims) {
 		String subject = extractSubject(claims);
 		try {
 			return UUID.fromString(subject.trim());
@@ -92,9 +95,9 @@ public class JwtValidationService {
 	/**
 	 * Extracts role strings from validated claims, preserving the ROLE_ prefix as-is.
 	 */
-	public List<String> extractRoles(Claims claims) {
+	public List<String> extractRoles(Jwt claims) {
 		Objects.requireNonNull(claims, "claims must not be null");
-		Object rawRoles = claims.get(CLAIM_ROLES);
+		Object rawRoles = claims.getClaim(CLAIM_ROLES);
 		if (!(rawRoles instanceof List<?> roleList)) {
 			return Collections.emptyList();
 		}
@@ -108,11 +111,11 @@ public class JwtValidationService {
 	/**
 	 * Extracts the per-user token version ("ver") claim, or returns null if missing or invalid.
 	 */
-	public static Long extractTokenVersion(Claims claims) {
+	public static Long extractTokenVersion(Jwt claims) {
 		if (claims == null) {
 			return null;
 		}
-		Object raw = claims.get(CLAIM_TOKEN_VERSION);
+		Object raw = claims.getClaim(CLAIM_TOKEN_VERSION);
 		if (raw instanceof Integer || raw instanceof Long || raw instanceof Short || raw instanceof Byte) {
 			long version = ((Number) raw).longValue();
 			return version >= 0 ? version : null;
@@ -134,7 +137,7 @@ public class JwtValidationService {
 			return false;
 		}
 		try {
-			Claims claims = parseAndValidateToken(token);
+			Jwt claims = parseAndValidateToken(token);
 			extractUserId(claims);
 			return extractTokenVersion(claims) != null;
 		} catch (JwtException | IllegalArgumentException ex) {
@@ -142,12 +145,38 @@ public class JwtValidationService {
 		}
 	}
 
-	private JwtParser buildParser() {
-		return Jwts.parser()
-				.verifyWith(verificationKey)
-				.requireIssuer(jwtProperties.getIssuer())
-				.require(CLAIM_TOKEN_TYPE, TOKEN_TYPE_ACCESS)
-				.clock(() -> Date.from(clock.instant()))
-				.build();
+	private OAuth2TokenValidatorResult validateClaims(Jwt jwt) {
+		if (jwt.getHeaders().containsKey("zip")) {
+			throw new BadJwtException("Compressed JWTs are not supported.");
+		}
+		Instant expiration = jwt.getExpiresAt();
+		if (expiration == null) {
+			throw new BadJwtException("JWT expiration (exp) claim is required.");
+		}
+		Instant now = clock.instant();
+		if (!now.isBefore(expiration)) {
+			throw new ExpiredTokenException();
+		}
+		Instant notBefore = jwt.getNotBefore();
+		if (notBefore != null && now.isBefore(notBefore)) {
+			throw new BadJwtException("JWT is not valid yet.");
+		}
+		if (!jwtProperties.getIssuer().equals(jwt.getClaims().get("iss"))) {
+			throw new BadJwtException("JWT issuer is invalid.");
+		}
+		if (!TOKEN_TYPE_ACCESS.equals(jwt.getClaim(CLAIM_TOKEN_TYPE))) {
+			throw new BadJwtException("JWT tokenType is invalid.");
+		}
+		String subject = jwt.getSubject();
+		if (subject == null || subject.isBlank()) {
+			throw new IllegalArgumentException("JWT subject (sub) must not be blank.");
+		}
+		return OAuth2TokenValidatorResult.success();
+	}
+
+	static final class ExpiredTokenException extends BadJwtException {
+		ExpiredTokenException() {
+			super("JWT has expired.");
+		}
 	}
 }

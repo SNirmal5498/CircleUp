@@ -1,7 +1,7 @@
 name: circleup-e2e
 
 # Fully isolated, disposable E2E stack for CircleUp Auth + Group + Gateway verification.
-# Does NOT connect to Render PostgreSQL, circleup-redis, circleup-net, or existing containers.
+# Does NOT connect to Render PostgreSQL, circleup-valkey, circleup-net, or existing containers.
 # Supply ephemeral secrets at runtime via tests/e2e/run-e2e.ps1 (never commit real secrets).
 
 services:
@@ -25,11 +25,11 @@ services:
       start_period: 5s
       retries: 10
 
-  e2e-redis:
-    image: redis:7-alpine
-    container_name: circleup-e2e-redis
+  e2e-valkey:
+    image: valkey/valkey:8.1.3-alpine
+    container_name: circleup-e2e-valkey
     user: "999:999"
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
     read_only: true
     tmpfs:
       - /data:rw,noexec,nosuid,size=32m,uid=999,gid=999
@@ -40,7 +40,7 @@ services:
     networks:
       - circleup-e2e-net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 3s
       start_period: 3s
@@ -59,7 +59,7 @@ services:
     depends_on:
       e2e-postgres:
         condition: service_healthy
-      e2e-redis:
+      e2e-valkey:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: prod
@@ -69,11 +69,11 @@ services:
       DB_NAME: circleup_e2e
       AUTH_DB_USERNAME: e2e_user
       AUTH_DB_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
-      REDIS_HOST: e2e-redis
-      REDIS_PORT: 6379
-      REDIS_USERNAME: ""
-      REDIS_PASSWORD: ""
-      REDIS_SSL_ENABLED: "false"
+      VALKEY_HOST: e2e-valkey
+      VALKEY_PORT: 6379
+      VALKEY_USERNAME: ""
+      VALKEY_PASSWORD: ""
+      VALKEY_SSL_ENABLED: "false"
       CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
       JWT_ISSUER: circleup-auth-service
       JWT_ACCESS_TOKEN_EXPIRATION: 15m
@@ -118,7 +118,7 @@ services:
     depends_on:
       e2e-postgres:
         condition: service_healthy
-      e2e-redis:
+      e2e-valkey:
         condition: service_healthy
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://e2e-postgres:5432/circleup_e2e?currentSchema=group_service&sslmode=disable
@@ -137,11 +137,11 @@ services:
       CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
       JWT_ISSUER: circleup-auth-service
       AUTH_TOKEN_VERSION_KEY_PREFIX: circleup:auth
-      REDIS_HOST: e2e-redis
-      REDIS_PORT: 6379
-      REDIS_USERNAME: ""
-      REDIS_PASSWORD: ""
-      REDIS_SSL_ENABLED: "false"
+      VALKEY_HOST: e2e-valkey
+      VALKEY_PORT: 6379
+      VALKEY_USERNAME: ""
+      VALKEY_PASSWORD: ""
+      VALKEY_SSL_ENABLED: "false"
     networks:
       - circleup-e2e-net
     healthcheck:

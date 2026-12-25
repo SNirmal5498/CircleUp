@@ -1,16 +1,16 @@
 name: circleup
 
 services:
-  redis:
-    image: redis:7-alpine
-    container_name: circleup-redis
+  valkey:
+    image: valkey/valkey:8.1.3-alpine
+    container_name: circleup-valkey
     user: "999:999"
-    command:
-      - redis-server
-      - --save
-      - ""
-      - --appendonly
-      - "no"
+    environment:
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+    volumes:
+      - ./infrastructure/valkey/start-valkey.sh:/usr/local/bin/start-valkey.sh:ro
+    entrypoint: ["sh", "/usr/local/bin/start-valkey.sh"]
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -23,7 +23,7 @@ services:
     networks:
       - circleup-net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli --user \"$$VALKEY_USERNAME\" --no-auth-warning ping | grep -q PONG"]
       interval: 15s
       timeout: 5s
       start_period: 5s
@@ -45,7 +45,7 @@ services:
       - no-new-privileges:true
     mem_limit: 768m
     depends_on:
-      redis:
+      valkey:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
@@ -56,12 +56,12 @@ services:
       DB_NAME: ${DB_NAME:-circleup_wxgv}
       AUTH_DB_USERNAME: ${AUTH_DB_USERNAME}
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
-      # Redis connectivity on internal Docker network
-      REDIS_HOST: ${REDIS_HOST:-redis}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      REDIS_USERNAME: ${REDIS_USERNAME:-}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Valkey connectivity on internal Docker network
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       # JWT & dedicated email outbox encryption secrets (supplied via env only)
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
@@ -103,10 +103,21 @@ services:
       # Best-effort authenticated User Service profile sync after registration
       # Uses AUTH_USER_SERVICE_URL so host-local USER_SERVICE_URL=http://localhost:8081 in .env never breaks Docker DNS
       AUTH_USER_PROFILE_SYNC_ENABLED: ${AUTH_USER_PROFILE_SYNC_ENABLED:-true}
+      USER_SERVICE_TRANSPORT: ${USER_SERVICE_TRANSPORT:-rest}
       USER_SERVICE_URL: ${AUTH_USER_SERVICE_URL:-http://circleup-user:8081}
       USER_SERVICE_TIMEOUT_MS: ${USER_SERVICE_TIMEOUT_MS:-3000}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/auth-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/auth-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/auth-client.crt:/run/secrets/grpc/auth-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/auth-client.key:/run/secrets/grpc/auth-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
       interval: 30s
@@ -163,7 +174,7 @@ services:
       minio:
         condition: service_healthy
         required: false
-      redis:
+      valkey:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: ${MEDIA_SPRING_PROFILES_ACTIVE:-prod}
@@ -179,12 +190,12 @@ services:
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
       AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
-      # Redis connection for mandatory fail-closed token-version verification
-      REDIS_HOST: ${REDIS_HOST:-redis}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      REDIS_USERNAME: ${REDIS_USERNAME:-}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       # Storage provider selector: minio (local default) | s3 (AWS S3)
       STORAGE_PROVIDER: ${STORAGE_PROVIDER:-minio}
       S3_BUCKET: ${S3_BUCKET:-}
@@ -213,8 +224,20 @@ services:
       MEDIA_CLEANUP_BATCH_SIZE: ${MEDIA_CLEANUP_BATCH_SIZE:-50}
       # Group Service membership integration (internal Docker network)
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/media-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/media-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/media-client.crt:/run/secrets/grpc/media-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/media-client.key:/run/secrets/grpc/media-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8087/actuator/health | grep -q UP"]
       interval: 30s
@@ -238,7 +261,7 @@ services:
       - no-new-privileges:true
     mem_limit: 512m
     depends_on:
-      redis:
+      valkey:
         condition: service_healthy
     environment:
       # Shared PostgreSQL database with isolated 'group_service' schema (no separate DB)
@@ -256,19 +279,35 @@ services:
       # Invitation expiry & invitee check (keep disabled until user-service is deployed in Compose)
       GROUP_INVITATION_EXPIRATION: ${GROUP_INVITATION_EXPIRATION:-7d}
       GROUP_VERIFY_INVITEE_EXISTS: ${GROUP_VERIFY_INVITEE_EXISTS:-false}
+      USER_SERVICE_TRANSPORT: ${USER_SERVICE_TRANSPORT:-rest}
       USER_SERVICE_URL: ${GROUP_USER_SERVICE_URL:-http://circleup-user:8081}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      USER_SERVICE_GRPC_DEADLINE: ${USER_SERVICE_GRPC_DEADLINE:-3s}
       # Validation-only JWT configuration matching Auth Service
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
       AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
-      # Redis connection for mandatory fail-closed token-version verification
-      REDIS_HOST: ${REDIS_HOST:-redis}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      REDIS_USERNAME: ${REDIS_USERNAME:-}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Internal gRPC server with mutual TLS (mTLS) — enable after generating certs
+      GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
+      GRPC_SERVER_PORT: ${GRPC_SERVER_PORT:-9093}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media,circleup-call}
+      GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/group-server.crt}
+      GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/group-server.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/group-server.crt:/run/secrets/grpc/group-server.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/group-server.key:/run/secrets/grpc/group-server.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
       interval: 30s
@@ -292,7 +331,7 @@ services:
       - no-new-privileges:true
     mem_limit: 512m
     depends_on:
-      redis:
+      valkey:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: ${EXPENSE_SPRING_PROFILES_ACTIVE:-prod}
@@ -309,16 +348,28 @@ services:
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
       JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
       AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
-      # Redis connection for mandatory fail-closed token-version verification
-      REDIS_HOST: ${REDIS_HOST:-redis}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      REDIS_USERNAME: ${REDIS_USERNAME:-}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       # Group Service membership integration (internal Docker network)
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/expense-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/expense-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/expense-client.crt:/run/secrets/grpc/expense-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/expense-client.key:/run/secrets/grpc/expense-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
       interval: 30s
@@ -342,7 +393,7 @@ services:
       - no-new-privileges:true
     mem_limit: 512m
     depends_on:
-      redis:
+      valkey:
         condition: service_healthy
     environment:
       DB_HOST: ${DB_HOST}
@@ -353,17 +404,184 @@ services:
       # Option A runtime-only isolation: migrations run separately under circleup_wxgv_user
       SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-false}
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET:?CIRCLEUP_JWT_SECRET must be set in the root .env}
-      REDIS_HOST: ${REDIS_HOST:-redis}
-      REDIS_PORT: ${REDIS_PORT:-6379}
-      REDIS_DATABASE: ${REDIS_DATABASE:-0}
-      REDIS_USERNAME: ${REDIS_USERNAME:-}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      REDIS_SSL_ENABLED: ${REDIS_SSL_ENABLED:-false}
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_DATABASE: ${VALKEY_DATABASE:-0}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}}
       AUTH_REFRESH_TOKEN_KEY_PREFIX: ${AUTH_REFRESH_TOKEN_KEY_PREFIX:-circleup:auth}
+      # Internal gRPC server (TLS 1.2/1.3 + mandatory mTLS)
+      GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
+      GRPC_SERVER_PORT: ${USER_GRPC_SERVER_PORT:-9091}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_ALLOWED_DIRECTORY_CLIENTS: ${GRPC_ALLOWED_DIRECTORY_CLIENTS:-circleup-group}
+      GRPC_ALLOWED_SYNC_CLIENTS: ${GRPC_ALLOWED_SYNC_CLIENTS:-circleup-auth}
+      GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/user-server.crt}
+      GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/user-server.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/user-server.crt:/run/secrets/grpc/user-server.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/user-server.key:/run/secrets/grpc/user-server.key:ro
+    networks:
+      - circleup-net
+      - circleup-grpc-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  call-service:
+    build:
+      context: ./services/call-service
+      dockerfile: Dockerfile
+    image: circleup-call-service:1.0
+    container_name: circleup-call
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${CALL_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'call_service' schema
+      CALL_DB_URL: ${CALL_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=call_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      CALL_DB_USERNAME: ${CALL_DB_USERNAME:-${MEDIA_DB_USERNAME}}
+      CALL_DB_PASSWORD: ${CALL_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      CALL_FLYWAY_CREATE_SCHEMAS: ${CALL_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Group Service membership integration (internal Docker network)
+      GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/call-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/call-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # LiveKit SFU configuration (backend-only; disabled/fail-closed by default)
+      LIVEKIT_ENABLED: ${LIVEKIT_ENABLED:-false}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      LIVEKIT_TOKEN_TTL: ${LIVEKIT_TOKEN_TTL:-15m}
+      LIVEKIT_CONNECT_TIMEOUT: ${LIVEKIT_CONNECT_TIMEOUT:-3s}
+      LIVEKIT_READ_TIMEOUT: ${LIVEKIT_READ_TIMEOUT:-5s}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/call-client.crt:/run/secrets/grpc/call-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/call-client.key:/run/secrets/grpc/call-client.key:ro
+    networks:
+      - circleup-net
+      - circleup-grpc-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8091/actuator/health | grep -q UP"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  livekit:
+    image: livekit/livekit-server:v1.8.4
+    container_name: circleup-livekit
+    profiles: ["livekit"]
+    restart: unless-stopped
+    command: --bind 0.0.0.0 --node-ip 127.0.0.1
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-}: ${LIVEKIT_API_SECRET:-}"
+      LIVEKIT_CONFIG: |
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          node_ip: 127.0.0.1
+          use_external_ip: false
+    ports:
+      - "127.0.0.1:${LIVEKIT_PORT:-7880}:7880/tcp"
+      - "127.0.0.1:${LIVEKIT_TCP_PORT:-7881}:7881/tcp"
+      - "127.0.0.1:${LIVEKIT_UDP_PORT:-7882}:7882/udp"
     networks:
       - circleup-net
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7880/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  report-service:
+    build:
+      context: ./services/report-service
+      dockerfile: Dockerfile
+    image: circleup-report-service:1.0
+    container_name: circleup-report
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${REPORT_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'report_service' schema
+      REPORT_DB_URL: ${REPORT_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=report_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      REPORT_DB_USERNAME: ${REPORT_DB_USERNAME:-${MEDIA_DB_USERNAME}}
+      REPORT_DB_PASSWORD: ${REPORT_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      # Option A runtime-only isolation: migrations run separately under circleup_wxgv_user
+      SPRING_FLYWAY_ENABLED: ${REPORT_FLYWAY_ENABLED:-false}
+      REPORT_FLYWAY_CREATE_SCHEMAS: ${REPORT_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Per-user report creation rate limiting (keyed by validated JWT sub)
+      REPORT_RATE_LIMIT_ENABLED: ${REPORT_RATE_LIMIT_ENABLED:-true}
+      REPORT_RATE_LIMIT_MAX_REQUESTS: ${REPORT_RATE_LIMIT_MAX_REQUESTS:-10}
+      REPORT_RATE_LIMIT_WINDOW: ${REPORT_RATE_LIMIT_WINDOW:-1m}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8090/actuator/health | grep -q UP"]
       interval: 30s
       timeout: 5s
       start_period: 45s
@@ -395,6 +613,8 @@ services:
       GROUP_UPSTREAM_HOST: ${GROUP_UPSTREAM_HOST:-circleup-group}
       MEDIA_UPSTREAM_HOST: ${MEDIA_UPSTREAM_HOST:-circleup-media}
       EXPENSE_UPSTREAM_HOST: ${EXPENSE_UPSTREAM_HOST:-circleup-expense}
+      CALL_UPSTREAM_HOST: ${CALL_UPSTREAM_HOST:-circleup-call}
+      REPORT_UPSTREAM_HOST: ${REPORT_UPSTREAM_HOST:-circleup-report}
     networks:
       - circleup-net
     healthcheck:
@@ -412,3 +632,6 @@ networks:
   circleup-net:
     name: circleup-net
     external: true
+  circleup-grpc-net:
+    name: circleup-grpc-net
+    internal: true

@@ -1,8 +1,7 @@
 package com.circleup.auth.security;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -75,7 +74,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 		}
 
 		try {
-			Claims claims = jwtService.parseAndValidateToken(token);
+			Jwt claims = jwtService.parseAndValidateToken(token);
 			String subject = claims.getSubject();
 
 			if (subject != null && !subject.isBlank()
@@ -95,7 +94,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
 				log.debug("Rejected JWT token missing subject claim");
 			}
-		} catch (ExpiredJwtException ex) {
+		} catch (JwtService.ExpiredTokenException ex) {
 			SecurityContextHolder.clearContext();
 			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_EXPIRED);
 			log.debug("Rejected expired JWT token");
@@ -109,7 +108,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 		filterChain.doFilter(request, response);
 	}
 
-	private boolean isTokenVersionValid(String subject, Claims claims, HttpServletRequest request) {
+	private boolean isTokenVersionValid(String subject, Jwt claims, HttpServletRequest request) {
 		if (tokenVersionStore == null) {
 			return true;
 		}
@@ -141,8 +140,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 		return false;
 	}
 
-	private List<SimpleGrantedAuthority> extractAuthorities(Claims claims) {
-		Object rawRoles = claims.get("roles");
+	private List<SimpleGrantedAuthority> extractAuthorities(Jwt claims) {
+		Object rawRoles = claims.getClaim("roles");
 		if (!(rawRoles instanceof List<?> roleList)) {
 			return Collections.emptyList();
 		}

@@ -71,7 +71,7 @@ class GroupSecurityFilterChainTest {
                 .issuer(issuer)
                 .claim("tokenType", tokenType)
                 .claim("roles", List.of("ROLE_USER"))
-                .issuedAt(Date.from(Instant.now().minusSeconds(60)))
+                .issuedAt(Date.from(exp.minusSeconds(15 * 60)))
                 .expiration(Date.from(exp));
         if (subject != null) {
             builder.subject(subject);

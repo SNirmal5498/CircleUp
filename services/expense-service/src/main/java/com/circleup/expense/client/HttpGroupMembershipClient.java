@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
@@ -29,6 +30,7 @@ import java.util.UUID;
  * Fails closed whenever Group Service cannot confirm membership.
  */
 @Component
+@ConditionalOnProperty(name = "circleup.group-service.transport", havingValue = "rest", matchIfMissing = true)
 public class HttpGroupMembershipClient implements GroupMembershipClient {
 
 	private static final Logger log = LoggerFactory.getLogger(HttpGroupMembershipClient.class);

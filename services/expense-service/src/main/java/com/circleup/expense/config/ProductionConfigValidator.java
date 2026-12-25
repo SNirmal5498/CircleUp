@@ -46,19 +46,19 @@ public class ProductionConfigValidator {
 		String redisHost = environment.getProperty("spring.data.redis.host");
 		if (redisHost == null || redisHost.isBlank() || isLocalhost(redisHost)) {
 			throw new IllegalStateException(
-					"REDIS_HOST must not point to localhost or loopback addresses in the prod profile."
+					"VALKEY_HOST must not point to localhost or loopback addresses in the prod profile."
 			);
 		}
 		String rawTls = environment.getProperty("spring.data.redis.ssl.enabled");
 		if (rawTls == null || rawTls.isBlank()) {
 			throw new IllegalStateException(
-					"REDIS_SSL_ENABLED must be explicitly set to 'true' or 'false' in the prod profile."
+					"VALKEY_SSL_ENABLED must be explicitly set to 'true' or 'false' in the prod profile."
 			);
 		}
 		String normalized = rawTls.trim().toLowerCase(Locale.ROOT);
 		if (!"true".equals(normalized) && !"false".equals(normalized)) {
 			throw new IllegalStateException(
-					"REDIS_SSL_ENABLED must be either 'true' or 'false' in the prod profile."
+					"VALKEY_SSL_ENABLED must be either 'true' or 'false' in the prod profile."
 			);
 		}
 	}

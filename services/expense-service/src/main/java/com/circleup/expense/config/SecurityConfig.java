@@ -1,5 +1,6 @@
 package com.circleup.expense.config;
 
+import com.circleup.expense.client.GrpcClientProperties;
 import com.circleup.expense.security.CorrelationIdFilter;
 import com.circleup.expense.security.JwtAuthenticationFilter;
 import com.circleup.expense.security.SecurityAccessDeniedHandler;
@@ -23,7 +24,7 @@ import org.springframework.security.web.context.SecurityContextHolderFilter;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({JwtProperties.class, GroupServiceProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, GroupServiceProperties.class, GrpcClientProperties.class})
 public class SecurityConfig {
 
 	private final CorrelationIdFilter correlationIdFilter;

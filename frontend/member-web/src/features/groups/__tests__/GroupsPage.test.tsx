@@ -437,4 +437,84 @@ describe('GroupsPage', () => {
     });
     expect(await screen.findByText(/This group is archived/)).toBeInTheDocument();
   });
+
+  it('supports contextual Report Group and Report User actions without manual UUID input', async () => {
+    const groupUuid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const ownerUuid = '11111111-1111-1111-1111-111111111111';
+    const otherUuid = '22222222-2222-2222-2222-222222222222';
+
+    mockedGet
+      .mockResolvedValueOnce(resolvedWith([summary({ groupId: groupUuid, name: 'Road Trip', createdByUserId: ownerUuid })]))
+      .mockResolvedValueOnce(
+        resolvedWith(
+          details({
+            groupId: groupUuid,
+            name: 'Road Trip',
+            createdByUserId: ownerUuid,
+            members: [
+              { userId: ownerUuid, role: 'OWNER', memberSince: '2026-12-18T04:00:00Z' },
+              { userId: otherUuid, role: 'MEMBER', memberSince: '2026-12-18T05:00:00Z' },
+            ],
+          }),
+        ),
+      );
+    mockedPost.mockImplementation((url) => {
+      if (url === '/users/batch') {
+        return Promise.resolve(
+          resolvedWith([
+            { userId: ownerUuid, fullName: 'Current Owner', email: 'owner@test.com', profileImage: null },
+            { userId: otherUuid, fullName: 'Asha Member', email: 'asha@test.com', profileImage: null },
+          ]),
+        );
+      }
+      if (url === '/reports') {
+        return Promise.resolve(
+          resolvedWith({
+            id: '99999999-9999-9999-9999-999999999999',
+            reporterUserId: ownerUuid,
+            targetType: 'GROUP',
+            targetId: groupUuid,
+            reason: 'SPAM',
+            description: 'Spammy links',
+            status: 'PENDING',
+            resolutionNote: null,
+            resolvedAt: null,
+            createdAt: '2026-12-24T05:00:00Z',
+            updatedAt: '2026-12-24T05:00:00Z',
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    render(<GroupsPage memberUserId={ownerUuid} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Road Trip/ }));
+    expect(await screen.findByText('Asha Member')).toBeInTheDocument();
+
+    // Report User is only rendered for other members, never for the current user
+    expect(screen.queryByRole('button', { name: 'Report Current Owner' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Report Asha Member' })).toBeInTheDocument();
+
+    // Open three-dot menu and trigger Report Group
+    fireEvent.click(screen.getByRole('button', { name: 'More group actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Report Group' }));
+
+    expect(await screen.findByRole('heading', { name: 'Report Group' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Target ID')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Details (optional)'), {
+      target: { value: 'Spammy links' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Report' }));
+
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith('/reports', {
+        targetType: 'GROUP',
+        targetId: groupUuid,
+        reason: 'SPAM',
+        description: 'Spammy links',
+      });
+    });
+    expect(await screen.findByText('Report submitted')).toBeInTheDocument();
+  });
 });

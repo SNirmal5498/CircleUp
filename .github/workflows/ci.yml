@@ -1,0 +1,389 @@
+name: CircleUp CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Discover services and images
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.matrices.outputs.backend }}
+      images: ${{ steps.matrices.outputs.images }}
+      external_images: ${{ steps.matrices.outputs.external_images }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - id: matrices
+        name: Read Maven projects and Compose build definitions
+        shell: bash
+        env:
+          CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret
+          E2E_DB_PASSWORD: ci-validation-placeholder
+          E2E_OUTBOX_KEY: ci-validation-placeholder
+          E2E_JWT_SECRET: ci-validation-placeholder
+          E2E_MINIO_KEY: ci-validation-placeholder
+          E2E_MINIO_SECRET: ci-validation-placeholder
+        run: |
+          docker compose -f tests/e2e/compose.e2e.yml config --format json > "$RUNNER_TEMP/e2e.json"
+          docker compose -f tests/e2e/compose.full.yml config --format json > "$RUNNER_TEMP/full.json"
+          docker compose --env-file .env.example --profile '*' config --format json \
+            | python3 .github/scripts/ci-matrices.py "$RUNNER_TEMP/e2e.json" "$RUNNER_TEMP/full.json" >> "$GITHUB_OUTPUT"
+
+  backend:
+    name: ${{ matrix.name }} - Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.backend) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: ${{ matrix.directory }}/pom.xml
+      - name: Run Maven tests
+        working-directory: ${{ matrix.directory }}
+        run: mvn -B -ntp test
+
+  member-web:
+    name: Member Web - Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/member-web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend/member-web
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend/member-web
+        run: npm run lint
+
+      - name: Run tests
+        working-directory: frontend/member-web
+        run: npm test
+
+      - name: Build production bundle
+        working-directory: frontend/member-web
+        run: npm run build
+
+  admin-portal:
+    name: Admin Portal - Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/admin-portal/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend/admin-portal
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend/admin-portal
+        run: npm run lint
+
+      - name: Run tests
+        working-directory: frontend/admin-portal
+        run: npm test
+
+      - name: Build production bundle
+        working-directory: frontend/admin-portal
+        run: npm run build
+
+  docker-compose-validate:
+    name: Infrastructure - Contract and TLS Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Verify authoritative protobuf contract parity
+        run: |
+          GROUP_HASH=$(sha256sum contracts/proto/circleup/group/v1/group_service.proto | awk '{print $1}')
+          for copy in \
+            services/group-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/expense-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/media-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/call-service/src/main/proto/circleup/group/v1/group_service.proto; do
+            COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
+            if [ "$GROUP_HASH" != "$COPY_HASH" ]; then
+              echo "ERROR: Protobuf contract drift detected in $copy"
+              exit 1
+            fi
+          done
+          echo "OK: All group_service.proto copies match SHA-256 $GROUP_HASH"
+
+          USER_HASH=$(sha256sum contracts/proto/circleup/user/v1/user_service.proto | awk '{print $1}')
+          for copy in \
+            services/user-service/src/main/proto/circleup/user/v1/user_service.proto \
+            services/group-service/src/main/proto/circleup/user/v1/user_service.proto \
+            services/auth-service/src/main/proto/circleup/user/v1/user_service.proto; do
+            COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
+            if [ "$USER_HASH" != "$COPY_HASH" ]; then
+              echo "ERROR: Protobuf contract drift detected in $copy"
+              exit 1
+            fi
+          done
+          echo "OK: All user_service.proto copies match SHA-256 $USER_HASH"
+
+      - name: Check for insecure TLS patterns in gRPC services
+        run: |
+          if grep -rnE "InsecureTrustManager|NoopHostnameVerifier|TrustAll" services/*/src/main; then
+            echo "ERROR: Insecure TLS configuration detected!"
+            exit 1
+          fi
+          echo "OK: No insecure TLS bypass patterns found."
+
+  docker-images:
+    name: Docker Image - ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Build and inspect the runtime image
+        shell: bash
+        env:
+          COMPOSE_SERVICE: ${{ matrix.compose_service }}
+          BUILD_CONTEXT: ${{ matrix.context }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          IMAGE: ${{ matrix.image }}
+          CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret
+        run: |
+          if [[ -n "$COMPOSE_SERVICE" ]]; then
+            docker compose --env-file .env.example --profile '*' build "$COMPOSE_SERVICE"
+          else
+            docker build --tag "$IMAGE" --file "$DOCKERFILE" "$BUILD_CONTEXT"
+          fi
+          docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$IMAGE"
+          if [[ -f "$BUILD_CONTEXT/pom.xml" ]]; then
+            docker run --rm --network none --entrypoint sh "$IMAGE" -ec '
+              test "$(id -u)" -ne 0
+              test -s /app/app.jar
+              java -version
+            '
+          elif [[ "$BUILD_CONTEXT" == gateway/nginx ]]; then
+            docker run --rm --network none "$IMAGE" nginx -t
+          fi
+
+  external-images:
+    name: Registry Images - Availability
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: plan
+    steps:
+      - name: Verify third-party images resolve
+        shell: bash
+        env:
+          EXTERNAL_IMAGES: ${{ needs.plan.outputs.external_images }}
+        run: |
+          images=$(jq -r '.[]' <<< "$EXTERNAL_IMAGES")
+          while IFS= read -r image; do
+            [[ -n "$image" ]] || continue
+            docker manifest inspect "$image" > /dev/null
+            echo "Resolved $image"
+          done <<< "$images"
+
+  # 1. Vulnerability and configuration scanning
+
+  trivy-scan:
+    name: Trivy Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Java and Maven cache
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: 'services/**/pom.xml'
+
+      - name: Generate Maven dependency inventories
+        run: |
+          for pom in services/*/pom.xml; do
+            echo "Generating dependency inventory for $pom"
+            mvn -B -f "$pom" -DoutputFormat=json \
+              org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
+            test -s "${pom%/pom.xml}/target/bom.json"
+          done
+
+      - name: Run Trivy
+        run: |
+          docker run --rm \
+            -v "$PWD:/project:ro" \
+            --entrypoint /bin/sh \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            -c '
+              status=0
+              # Maven already resolved the Java dependency graph into each SBOM.
+              trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL \
+                --skip-files "**/pom.xml" --skip-dirs "**/target" \
+                --timeout 10m --exit-code 1 /project || status=1
+              for pom in /project/services/*/pom.xml; do
+                sbom="${pom%/pom.xml}/target/bom.json"
+                echo "Scanning $sbom"
+                trivy sbom --scanners vuln --severity HIGH,CRITICAL \
+                  --timeout 10m --exit-code 1 "$sbom" || status=1
+              done
+              exit "$status"
+            '
+
+
+  # 2. Secret detection
+  gitleaks-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Gitleaks
+        run: |
+          docker run --rm \
+            -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo \
+            --gitleaks-ignore-path /repo/.gitleaksignore \
+            --redact=100 \
+            --exit-code 1
+
+  # 3. Static application security testing
+  semgrep-scan:
+    name: Semgrep SAST Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Run Semgrep
+        run: |
+          docker run --rm \
+            -v "$PWD:/src:ro" \
+            semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
+            semgrep scan \
+            --error \
+            --config p/java \
+            --config p/typescript \
+            --config p/owasp-top-ten \
+            /src
+
+  # 4. Frontend dependency scanning
+  npm-audit:
+    name: npm Audit - ${{ matrix.app }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - member-web
+          - admin-portal
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+
+      - name: Audit dependencies
+        working-directory: frontend/${{ matrix.app }}
+        run: npm audit --audit-level=high
+
+  final-quality-gate:
+    name: CircleUp CI - Final Quality Gate
+    runs-on: ubuntu-latest
+    if: ${{ always() }}
+    needs:
+      - plan
+      - backend
+      - member-web
+      - admin-portal
+      - docker-compose-validate
+      - docker-images
+      - external-images
+      - trivy-scan
+      - gitleaks-scan
+      - semgrep-scan
+      - npm-audit
+    steps:
+      - name: Require every build, test, and scan to pass
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          jobs = json.loads(os.environ["JOB_RESULTS"])
+          for name, job in jobs.items():
+              print(f"{name}: {job['result']}")
+          if not jobs or any(job["result"] != "success" for job in jobs.values()):
+              raise SystemExit("One or more required checks did not succeed.")
+          PY

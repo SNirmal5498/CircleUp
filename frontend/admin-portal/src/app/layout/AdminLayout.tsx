@@ -18,6 +18,9 @@ function renderNavIcon(path: string) {
   if (path === '/dashboard') {
     return <DashboardIcon size={17} />;
   }
+  if (path === '/reports') {
+    return <FlagIcon size={17} />;
+  }
   return <TerminalIcon size={17} />;
 }
 

@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
 import java.util.List;
@@ -42,8 +42,7 @@ public class SettlementController {
 			Authentication authentication) {
 		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		Settlement saved = settlementService.recordSettlement(request.toCommand(actorId));
-		URI location = ServletUriComponentsBuilder.fromCurrentRequest()
-				.path("/{id}")
+		URI location = UriComponentsBuilder.fromPath("/api/expenses/settlements/{id}")
 				.buildAndExpand(saved.getId())
 				.toUri();
 		return ResponseEntity.created(location).body(SettlementResponse.from(saved));

@@ -105,7 +105,7 @@
 | **Medium** | `Dockerfile` runs as `root`, lacks `HEALTHCHECK` and JVM memory flags | `services/expense-service/Dockerfile:1-21` |
 | **Medium** | `application.properties` defaults `DB_NAME` to `circleup` (not `circleup_wxgv`) and has `localhost` fallback | `services/expense-service/src/main/resources/application.properties:7` |
 | **Low** | `V1__create_expense_tables.sql:1` runs `CREATE SCHEMA IF NOT EXISTS` despite `create-schemas=false` | `V1__create_expense_tables.sql:1` |
-| **Low** | `management.endpoints.web.exposure.include=health,info` exposes `info` (ensure Gateway blocks `/actuator`) | `application.properties:25` |
+| **Low** | Historical finding. The default configuration has since been limited to the health endpoint, and the gateway blocks Actuator routes. | `application.properties:25` |
 
 ---
 

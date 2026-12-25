@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -36,6 +37,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * Forwards only Authorization and X-Request-Id headers and fails closed on 5xx/timeouts.
  */
 @Component
+@ConditionalOnProperty(name = "circleup.user-service.transport", havingValue = "rest", matchIfMissing = true)
 public class HttpUserDirectoryClient implements UserDirectoryClient {
 
     private static final Logger log = LoggerFactory.getLogger(HttpUserDirectoryClient.class);
