@@ -50,19 +50,111 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.backend) }}
+    services:
+      postgres:
+        image: postgres:17.12-alpine3.24
+        env:
+          POSTGRES_DB: circleup_ci_test
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test_user -d circleup_ci_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      valkey:
+        image: valkey/valkey:8.1.3-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
           cache-dependency-path: ${{ matrix.directory }}/pom.xml
-      - name: Run Maven tests
+
+      - name: Verify Maven
+        run: mvn -version
+
+      - id: meta
+        name: Resolve service name and database schema
+        shell: bash
+        run: |
+          service="$(basename "${{ matrix.directory }}")"
+          case "$service" in
+            auth-service) schema="auth" ;;
+            *) schema="${service//-/_}" ;;
+          esac
+          echo "service=$service" >> "$GITHUB_OUTPUT"
+          echo "schema=$schema" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare isolated test schema for User Service
+        if: steps.meta.outputs.service == 'user-service'
+        env:
+          PGPASSWORD: ci_test_only_password
+        run: psql -h 127.0.0.1 -p 5432 -U ci_test_user -d circleup_ci_test -c "CREATE SCHEMA IF NOT EXISTS user_service;"
+
+      - name: Run Maven tests and JaCoCo checks
         working-directory: ${{ matrix.directory }}
-        run: mvn -B -ntp test
+        shell: bash
+        env:
+          SERVICE_NAME: ${{ steps.meta.outputs.service }}
+          DB_SCHEMA: ${{ steps.meta.outputs.schema }}
+        run: |
+          case "$SERVICE_NAME" in
+            user-service)
+              export LOCAL_DB_HOST="127.0.0.1"
+              export LOCAL_DB_PORT="5432"
+              export LOCAL_DB_NAME="circleup_ci_test"
+              export LOCAL_DB_USERNAME="ci_test_user"
+              export LOCAL_DB_PASSWORD="ci_test_only_password"
+              export CIRCLEUP_JWT_SECRET="ci-test-only-jwt-secret-key-minimum-32-bytes"
+              ;;
+            media-service)
+              # Use SPRING_APPLICATION_JSON so DatabaseConfigurationTest's StandardEnvironment
+              # assertions against application.properties defaults remain isolated from CI env vars.
+              export SPRING_APPLICATION_JSON='{"spring.datasource.url":"jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=media_service&sslmode=disable","spring.datasource.username":"ci_test_user","spring.datasource.password":"ci_test_only_password","spring.datasource.driver-class-name":"org.postgresql.Driver"}'
+              ;;
+            auth-service|expense-service|event-service)
+              export SPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=${DB_SCHEMA}&sslmode=disable"
+              export SPRING_DATASOURCE_USERNAME="ci_test_user"
+              export SPRING_DATASOURCE_PASSWORD="ci_test_only_password"
+              export SPRING_DATASOURCE_DRIVER_CLASS_NAME="org.postgresql.Driver"
+              export CIRCLEUP_TEST_REDIS_EMBEDDED="false"
+              export SPRING_DATA_REDIS_HOST="127.0.0.1"
+              export SPRING_DATA_REDIS_PORT="6379"
+              ;;
+            *)
+              export SPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=${DB_SCHEMA}&sslmode=disable"
+              export SPRING_DATASOURCE_USERNAME="ci_test_user"
+              export SPRING_DATASOURCE_PASSWORD="ci_test_only_password"
+              export SPRING_DATASOURCE_DRIVER_CLASS_NAME="org.postgresql.Driver"
+              ;;
+          esac
+          mvn -B -ntp verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.meta.outputs.service }}-jacoco-report
+          path: ${{ matrix.directory }}/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
 
   member-web:
     name: Member Web - Lint, Test & Build
@@ -129,7 +221,7 @@ jobs:
         run: npm run build
 
   docker-compose-validate:
-    name: Infrastructure - Contract and TLS Checks
+    name: Infrastructure - Contract, TLS and Compose Checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -173,6 +265,22 @@ jobs:
             exit 1
           fi
           echo "OK: No insecure TLS bypass patterns found."
+
+      - name: Validate root docker-compose.yml with .env.example
+        env:
+          CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret
+        run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
+
+      - name: Validate E2E compose files
+        env:
+          E2E_DB_PASSWORD: ci-validation-placeholder
+          E2E_OUTBOX_KEY: ci-validation-placeholder
+          E2E_JWT_SECRET: ci-validation-placeholder
+          E2E_MINIO_KEY: ci-validation-placeholder
+          E2E_MINIO_SECRET: ci-validation-placeholder
+        run: |
+          docker compose -f tests/e2e/compose.e2e.yml config --quiet
+          docker compose -f tests/e2e/compose.full.yml config --quiet
 
   docker-images:
     name: Docker Image - ${{ matrix.name }}
@@ -281,7 +389,6 @@ jobs:
               exit "$status"
             '
 
-
   # 2. Secret detection
   gitleaks-scan:
     name: Gitleaks Secret Scan
@@ -356,6 +463,61 @@ jobs:
         working-directory: frontend/${{ matrix.app }}
         run: npm audit --audit-level=high
 
+  # ==========================================================================
+  # End-to-End Integration Suite (runs after backend, frontend & compose checks)
+  # ==========================================================================
+
+  e2e-tests:
+    name: E2E Suite - 5-Service Stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs:
+      - backend
+      - member-web
+      - admin-portal
+      - docker-compose-validate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Build required service images
+        run: |
+          docker build -t circleup-auth-service:1.0 services/auth-service
+          docker build -t circleup-user-service:1.0 services/user-service
+          docker build -t circleup-group-service:1.0 services/group-service
+          docker build -t circleup-expense-service:1.0 services/expense-service
+          docker build -t circleup-media-service:1.0 services/media-service
+          docker build -t circleup-gateway:1.0 gateway/nginx
+
+      - name: Run isolated 5-service E2E suite
+        env:
+          E2E_LOG_DIR: e2e-artifacts
+        run: |
+          mkdir -p e2e-artifacts
+          set -o pipefail
+          pwsh -NoProfile -File tests/e2e/run-full-e2e.ps1 2>&1 | tee e2e-artifacts/e2e-output.txt
+
+      - name: Upload E2E results and container logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-full-report-and-logs
+          path: e2e-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Clean up E2E containers and network
+        if: always()
+        env:
+          E2E_DB_PASSWORD: cleanup-placeholder
+          E2E_JWT_SECRET: cleanup-placeholder
+          E2E_OUTBOX_KEY: cleanup-placeholder
+          E2E_MINIO_KEY: cleanup-placeholder
+          E2E_MINIO_SECRET: cleanup-placeholder
+        run: docker compose -p circleup-e2e-full -f tests/e2e/compose.full.yml down -v --remove-orphans || true
+
   final-quality-gate:
     name: CircleUp CI - Final Quality Gate
     runs-on: ubuntu-latest
@@ -372,6 +534,7 @@ jobs:
       - gitleaks-scan
       - semgrep-scan
       - npm-audit
+      - e2e-tests
     steps:
       - name: Require every build, test, and scan to pass
         env:

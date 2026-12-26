@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 
 /**
@@ -63,7 +64,7 @@ public class EmailOutboxService {
 			Instant expiresAt
 	) {
 		String encryptedPayload = cryptoService.encrypt(actionUrl);
-		Instant now = clock.instant();
+		Instant now = now();
 		int maxAttempts = Math.max(1, properties.getMaxAttempts());
 		EmailOutboxMessage message = new EmailOutboxMessage(
 				type,
@@ -74,5 +75,9 @@ public class EmailOutboxService {
 				now
 		);
 		return outboxRepository.saveAndFlush(message);
+	}
+
+	private Instant now() {
+		return clock.instant().truncatedTo(ChronoUnit.MICROS);
 	}
 }
