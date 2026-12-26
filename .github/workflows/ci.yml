@@ -319,6 +319,19 @@ jobs:
           elif [[ "$BUILD_CONTEXT" == gateway/nginx ]]; then
             docker run --rm --network none "$IMAGE" nginx -t
           fi
+      - name: Scan built Docker image with Trivy
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker save -o "$RUNNER_TEMP/image.tar" "$IMAGE"
+          docker run --rm \
+            -v "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /scan/image.tar \
+            --scanners vuln --severity HIGH,CRITICAL \
+            --timeout 10m --exit-code 1 --no-progress
+
 
   external-images:
     name: Registry Images - Availability
