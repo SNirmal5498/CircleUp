@@ -323,14 +323,83 @@ jobs:
         shell: bash
         env:
           IMAGE: ${{ matrix.image }}
+          SERVICE_NAME: ${{ matrix.name }}
         run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/trivy-report"
+          report_file="trivy-image-${SERVICE_NAME}.json"
+          mkdir -p "$report_dir"
+          chmod 777 "$report_dir"
           docker save -o "$RUNNER_TEMP/image.tar" "$IMAGE"
+          set +e
           docker run --rm \
             -v "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" \
+            -v "$report_dir:/reports" \
             aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
             image --input /scan/image.tar \
             --scanners vuln --severity HIGH,CRITICAL \
+            --format json --output "/reports/$report_file" \
             --timeout 10m --exit-code 1 --no-progress
+          scan_exit=$?
+          set -e
+          if [[ -s "$report_dir/$report_file" ]]; then
+            docker run --rm \
+              -v "$report_dir:/reports:ro" \
+              aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              convert --format table --severity HIGH,CRITICAL "/reports/$report_file" || true
+          fi
+          exit "$scan_exit"
+      - name: Upload Trivy image scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-image-report-${{ matrix.name }}
+          path: ${{ runner.temp }}/trivy-report/trivy-image-${{ matrix.name }}.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Stage verified image archive for E2E
+        if: >-
+          success() && (
+            matrix.name == 'auth-service' ||
+            matrix.name == 'user-service' ||
+            matrix.name == 'group-service' ||
+            matrix.name == 'expense-service' ||
+            matrix.name == 'media-service' ||
+            matrix.name == 'gateway'
+          )
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/image.tar"
+          stage_dir="$RUNNER_TEMP/e2e-image"
+          mkdir -p "$stage_dir"
+          image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+          tar_sha256="$(sha256sum "$RUNNER_TEMP/image.tar" | awk '{print $1}')"
+          mv "$RUNNER_TEMP/image.tar" "$stage_dir/image.tar"
+          {
+            echo "IMAGE_NAME=$IMAGE"
+            echo "IMAGE_ID=$image_id"
+            echo "TAR_SHA256=$tar_sha256"
+          } > "$stage_dir/image.meta"
+          echo "Staged $IMAGE ($image_id, tar sha256=$tar_sha256)"
+      - name: Upload verified E2E image archive
+        if: >-
+          success() && (
+            matrix.name == 'auth-service' ||
+            matrix.name == 'user-service' ||
+            matrix.name == 'group-service' ||
+            matrix.name == 'expense-service' ||
+            matrix.name == 'media-service' ||
+            matrix.name == 'gateway'
+          )
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-image-${{ matrix.name }}
+          path: ${{ runner.temp }}/e2e-image/
+          if-no-files-found: error
+          retention-days: 1
 
 
   external-images:
@@ -382,9 +451,16 @@ jobs:
           done
 
       - name: Run Trivy
+        shell: bash
         run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/trivy-reports"
+          mkdir -p "$report_dir"
+          chmod 777 "$report_dir"
+          set +e
           docker run --rm \
             -v "$PWD:/project:ro" \
+            -v "$report_dir:/reports" \
             --entrypoint /bin/sh \
             aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
             -c '
@@ -392,15 +468,37 @@ jobs:
               # Maven already resolved the Java dependency graph into each SBOM.
               trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL \
                 --skip-files "**/pom.xml" --skip-dirs "**/target" \
+                --format json --output /reports/trivy-fs.json \
                 --timeout 10m --exit-code 1 /project || status=1
+              if [ -s /reports/trivy-fs.json ]; then
+                trivy convert --format table --severity HIGH,CRITICAL /reports/trivy-fs.json || true
+              fi
               for pom in /project/services/*/pom.xml; do
+                svc="$(basename "${pom%/pom.xml}")"
                 sbom="${pom%/pom.xml}/target/bom.json"
+                out="/reports/trivy-sbom-${svc}.json"
                 echo "Scanning $sbom"
                 trivy sbom --scanners vuln --severity HIGH,CRITICAL \
+                  --format json --output "$out" \
                   --timeout 10m --exit-code 1 "$sbom" || status=1
+                if [ -s "$out" ]; then
+                  trivy convert --format table --severity HIGH,CRITICAL "$out" || true
+                fi
               done
               exit "$status"
             '
+          scan_exit=$?
+          set -e
+          exit "$scan_exit"
+
+      - name: Upload Trivy security reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-security-reports
+          path: ${{ runner.temp }}/trivy-reports/
+          if-no-files-found: warn
+          retention-days: 7
 
   # 2. Secret detection
   gitleaks-scan:
@@ -416,14 +514,31 @@ jobs:
           persist-credentials: false
 
       - name: Run Gitleaks
+        shell: bash
         run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/gitleaks-report"
+          mkdir -p "$report_dir"
+          chmod 777 "$report_dir"
           docker run --rm \
             -v "$PWD:/repo:ro" \
+            -v "$report_dir:/reports" \
             ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             git /repo \
             --gitleaks-ignore-path /repo/.gitleaksignore \
             --redact=100 \
+            --report-format json \
+            --report-path /reports/gitleaks-report.json \
             --exit-code 1
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gitleaks-security-report
+          path: ${{ runner.temp }}/gitleaks-report/gitleaks-report.json
+          if-no-files-found: warn
+          retention-days: 7
 
   # 3. Static application security testing
   semgrep-scan:
@@ -438,16 +553,32 @@ jobs:
           persist-credentials: false
 
       - name: Run Semgrep
+        shell: bash
         run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/semgrep-report"
+          mkdir -p "$report_dir"
+          chmod 777 "$report_dir"
           docker run --rm \
             -v "$PWD:/src:ro" \
+            -v "$report_dir:/reports" \
             semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
             semgrep scan \
             --error \
             --config p/java \
             --config p/typescript \
             --config p/owasp-top-ten \
+            --json-output /reports/semgrep-report.json \
             /src
+
+      - name: Upload Semgrep report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: semgrep-security-report
+          path: ${{ runner.temp }}/semgrep-report/semgrep-report.json
+          if-no-files-found: warn
+          retention-days: 7
 
   # 4. Frontend dependency scanning
   npm-audit:
@@ -474,7 +605,29 @@ jobs:
 
       - name: Audit dependencies
         working-directory: frontend/${{ matrix.app }}
-        run: npm audit --audit-level=high
+        shell: bash
+        env:
+          APP_NAME: ${{ matrix.app }}
+        run: |
+          set -uo pipefail
+          report_dir="$RUNNER_TEMP/npm-audit-report"
+          report_file="$report_dir/npm-audit-${APP_NAME}.json"
+          mkdir -p "$report_dir"
+          set +e
+          npm audit --audit-level=high --json > "$report_file"
+          audit_exit=$?
+          set -e
+          echo "npm audit completed for $APP_NAME with exit code $audit_exit (report: $report_file)"
+          exit "$audit_exit"
+
+      - name: Upload npm audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-audit-report-${{ matrix.app }}
+          path: ${{ runner.temp }}/npm-audit-report/npm-audit-${{ matrix.app }}.json
+          if-no-files-found: warn
+          retention-days: 7
 
   # ==========================================================================
   # End-to-End Integration Suite (runs after backend, frontend & compose checks)
@@ -489,20 +642,76 @@ jobs:
       - member-web
       - admin-portal
       - docker-compose-validate
+      - docker-images
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
 
-      - name: Build required service images
+      - name: Download verified E2E image archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+          merge-multiple: false
+
+      - name: Verify checksums and load scanned Docker images
+        shell: bash
         run: |
-          docker build -t circleup-auth-service:1.0 services/auth-service
-          docker build -t circleup-user-service:1.0 services/user-service
-          docker build -t circleup-group-service:1.0 services/group-service
-          docker build -t circleup-expense-service:1.0 services/expense-service
-          docker build -t circleup-media-service:1.0 services/media-service
-          docker build -t circleup-gateway:1.0 gateway/nginx
+          set -euo pipefail
+          required_images=(
+            "auth-service=circleup-auth-service:1.0"
+            "user-service=circleup-user-service:1.0"
+            "group-service=circleup-group-service:1.0"
+            "expense-service=circleup-expense-service:1.0"
+            "media-service=circleup-media-service:1.0"
+            "gateway=circleup-gateway:1.0"
+          )
+          for entry in "${required_images[@]}"; do
+            svc="${entry%%=*}"
+            expected_image="${entry#*=}"
+            dir="$RUNNER_TEMP/e2e-images/e2e-image-$svc"
+            tar_file="$dir/image.tar"
+            meta_file="$dir/image.meta"
+            test -s "$tar_file" || { echo "ERROR: Missing image archive: $tar_file"; exit 1; }
+            test -s "$meta_file" || { echo "ERROR: Missing image metadata: $meta_file"; exit 1; }
+
+            meta_image=""
+            expected_id=""
+            expected_sha=""
+            while IFS='=' read -r key value; do
+              case "$key" in
+                IMAGE_NAME) meta_image="$value" ;;
+                IMAGE_ID) expected_id="$value" ;;
+                TAR_SHA256) expected_sha="$value" ;;
+              esac
+            done < "$meta_file"
+
+            if [[ -z "$meta_image" || -z "$expected_id" || -z "$expected_sha" ]]; then
+              echo "ERROR: Incomplete metadata in $meta_file"
+              exit 1
+            fi
+            if [[ "$meta_image" != "$expected_image" ]]; then
+              echo "ERROR: Image name mismatch for $svc: expected $expected_image, got $meta_image"
+              exit 1
+            fi
+
+            actual_sha="$(sha256sum "$tar_file" | awk '{print $1}')"
+            if [[ "$actual_sha" != "$expected_sha" ]]; then
+              echo "ERROR: Tar SHA-256 mismatch for $svc: expected $expected_sha, got $actual_sha"
+              exit 1
+            fi
+
+            docker load -i "$tar_file"
+            loaded_id="$(docker image inspect --format '{{.Id}}' "$expected_image")"
+            if [[ "$loaded_id" != "$expected_id" ]]; then
+              echo "ERROR: Loaded image ID mismatch for $expected_image: expected $expected_id, got $loaded_id"
+              exit 1
+            fi
+            echo "Loaded verified $expected_image ($loaded_id)"
+            rm -f "$tar_file"
+          done
 
       - name: Run isolated 5-service E2E suite
         env:
