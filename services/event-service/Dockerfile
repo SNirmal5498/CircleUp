@@ -12,7 +12,8 @@ COPY src ./src
 RUN ./mvnw -B clean package -DskipTests
 
 # Stage 2: Runtime
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21-jre-noble
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
